@@ -51,6 +51,7 @@ import com.example.domain.model.UserDevice
 import com.example.domain.model.UserProfile
 import com.example.domain.model.UserRole
 import com.example.domain.policy.RbacPolicy
+import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -337,11 +338,24 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
             refreshOperationalData(silent = false)
             startNotificationPolling()
             runCatching { HelpDeskSyncWorker.schedule(getApplication()) }
+            // Register FCM token for push notifications
+            registerFcmToken(session)
         } else {
             notificationPollingJob?.cancel()
             notificationPollingJob = null
             realtimeClient.disconnect()
             _uiState.update { it.copy(authState = AuthGateState.RestrictedAccount(profile), errorMessage = null) }
+        }
+    }
+
+    private fun registerFcmToken(session: AuthSession) {
+        viewModelScope.launch {
+            try {
+                val token = FirebaseMessaging.getInstance().token.await()
+                repository.registerFcmToken(session, token)
+            } catch (e: Exception) {
+                // Silently ignore FCM token registration failures
+            }
         }
     }
 
@@ -458,14 +472,15 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
         description: String,
         category: TicketCategory,
         priority: TicketPriority,
-        sector: String,
+        location: String,
         asset: Asset?,
+        attachments: List<TicketAttachment>,
         onSuccess: () -> Unit
     ) {
         val profile = _uiState.value.currentProfile ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            when (val res = repository.createTicket(profile, title, description, category, priority, sector, asset)) {
+            when (val res = repository.createTicket(profile, title, description, category, priority, location, asset, attachments)) {
                 is AppResult.Success -> {
                     _uiState.update { it.copy(isLoading = false, infoMessage = "Chamado ${res.data.protocol} aberto com sucesso.") }
                     refreshOperationalData(silent = true)

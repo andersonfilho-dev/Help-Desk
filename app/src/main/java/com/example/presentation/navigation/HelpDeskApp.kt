@@ -310,7 +310,9 @@ private fun AuthenticatedShell(
                         TicketsListScreen(
                             uiState = uiState,
                             onSelectTicket = { navController.navigate(Routes.ticketDetail(it)) },
-                            onCreateTicket = viewModel::createTicket
+                            onCreateTicket = { title, desc, category, priority, location, asset, attachments, onSuccess ->
+                                viewModel.createTicket(title, desc, category, priority, location, asset, attachments, onSuccess)
+                            }
                         )
                     }
                     composable(Routes.INVENTORY) {

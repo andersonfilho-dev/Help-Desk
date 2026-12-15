@@ -347,6 +347,18 @@ class HelpDeskRepository(
         else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
     }
 
+    suspend fun registerFcmToken(session: AuthSession, fcmToken: String): AppResult<Unit> = withContext(Dispatchers.IO) {
+        safeApiCall {
+            val resp = api.patchDevice(
+                bearer = "Bearer ${session.accessToken}",
+                idFilter = "eq.${session.userId}",
+                patch = mapOf("fcm_token" to fcmToken)
+            )
+            if (resp.isSuccessful) AppResult.Success(Unit)
+            else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
+        }
+    }
+
     // --- TICKETS ---
     suspend fun fetchTickets(): AppResult<List<Ticket>> = withAuthorizedSession { bearer, _ ->
         val resp = api.getTickets(bearer = bearer)
@@ -366,8 +378,9 @@ class HelpDeskRepository(
         description: String,
         category: TicketCategory,
         priority: TicketPriority,
-        sector: String,
-        asset: Asset?
+        location: String,
+        asset: Asset?,
+        attachments: List<TicketAttachment> = emptyList()
     ): AppResult<Ticket> = withAuthorizedSession { bearer, _ ->
         val effectivePriority = if (profile.rank.isCommandPriority && priority in setOf(TicketPriority.BAIXA, TicketPriority.MEDIA)) {
             TicketPriority.ALTA
@@ -378,8 +391,7 @@ class HelpDeskRepository(
         val randomSuffix = (1000..9999).random()
         val protocol = "STI-$yearStr-$randomSuffix"
 
-        val effectiveSector = sector.ifBlank { profile.sector }
-        val effectiveLocation = asset?.location?.ifBlank { effectiveSector } ?: effectiveSector
+        val effectiveLocation = location.ifBlank { asset?.location?.ifBlank { profile.sector } ?: profile.sector }
 
         val resp = api.createTicket(
             bearer = bearer,
@@ -389,7 +401,7 @@ class HelpDeskRepository(
                 requesterName = profile.displayName,
                 requesterRankCode = profile.rank.code,
                 requesterRankLevel = profile.rank.level,
-                sector = effectiveSector,
+                sector = profile.sector,
                 location = effectiveLocation,
                 title = title.trim(),
                 description = description.trim(),
@@ -412,6 +424,24 @@ class HelpDeskRepository(
                         newValue = created.status.label
                     )
                 )
+            }
+            // Upload attachments if any
+            attachments.forEach { att ->
+                if (att.storagePath.isNotBlank() && att.mimeType.isNotBlank()) {
+                    runCatching {
+                        api.registerTicketAttachment(
+                            bearer = bearer,
+                            body = CreateTicketAttachmentDto(
+                                ticketId = created.id,
+                                uploadedBy = profile.id,
+                                fileName = att.fileName,
+                                storagePath = att.storagePath,
+                                mimeType = att.mimeType,
+                                sizeBytes = att.sizeBytes
+                            )
+                        )
+                    }
+                }
             }
             AppResult.Success(created)
         } else {

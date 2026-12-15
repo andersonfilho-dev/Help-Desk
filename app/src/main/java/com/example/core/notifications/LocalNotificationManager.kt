@@ -193,8 +193,19 @@ class LocalNotificationManager(private val context: Context) {
             lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE
         }
 
+        // Canal para notificações FCM (push do Firebase)
+        val fcmChannel = NotificationChannel(
+            HelpDeskFirebaseMessagingService.CHANNEL_ID,
+            "Notificações Push HELP DESK",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Alertas recebidos via Firebase Cloud Messaging quando o app está fechado."
+            lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE
+        }
+
         manager.createNotificationChannel(adminChannel)
         manager.createNotificationChannel(userChannel)
+        manager.createNotificationChannel(fcmChannel)
     }
 
     private fun postNotification(notification: AppNotification) {
