@@ -1,0 +1,6 @@
+{
+  "name": "Help Desk 4º DSup",
+  "description": "Sistema mobile nativo de suporte técnico STI do 4º Depósito de Suprimento com gestão de chamados, inventário patrimonial, manutenção, auditoria e integração Supabase.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

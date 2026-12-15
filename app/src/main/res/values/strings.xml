@@ -1,0 +1,29 @@
+<resources>
+    <string name="app_name">Help Desk 4º DSup</string>
+    <string name="app_subtitle">Seção de Tecnologia da Informação — STI</string>
+    <string name="nav_home">Início</string>
+    <string name="nav_tickets">Chamados</string>
+    <string name="nav_inventory">Inventário</string>
+    <string name="nav_notifications">Alertas</string>
+    <string name="nav_profile">Perfil</string>
+    <string name="action_retry">Tentar novamente</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_save">Salvar</string>
+    <string name="action_confirm">Confirmar</string>
+    <string name="action_logout">Sair</string>
+    <string name="status_online">Conectado ao Supabase</string>
+    <string name="status_network_ready">Rede disponível • HTTPS</string>
+    <string name="status_offline">Sem conexão com a rede</string>
+    <string name="status_realtime_active">Realtime ativo</string>
+    <string name="supabase_not_configured_title">Integração Supabase pendente</string>
+    <string name="supabase_not_configured_body">Configure SUPABASE_URL e SUPABASE_ANON_KEY no painel Secrets do AI Studio para ativar autenticação, chamados, inventário e auditoria em tempo real.</string>
+    <string name="cd_app_logo">Emblema institucional do Help Desk 4º DSup</string>
+    <string name="cd_hero_banner">Banner institucional da Seção de Tecnologia da Informação</string>
+    <string name="cd_empty_state">Ilustração de lista vazia</string>
+    <string name="cd_back">Voltar</string>
+    <string name="cd_refresh">Atualizar dados</string>
+    <string name="cd_create_ticket">Abrir novo chamado</string>
+    <string name="cd_create_asset">Cadastrar equipamento</string>
+    <string name="cd_admin_panel">Painel administrativo</string>
+    <string name="cd_reports">Relatórios gerenciais</string>
+</resources>
