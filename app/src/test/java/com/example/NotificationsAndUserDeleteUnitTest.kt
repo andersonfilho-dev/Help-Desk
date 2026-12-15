@@ -6,6 +6,8 @@ import com.example.core.notifications.NotificationClassifier
 import com.example.core.notifications.NotificationDestination
 import com.example.domain.model.AccountStatus
 import com.example.domain.model.AppNotification
+import com.example.domain.model.AppRelease
+import com.example.domain.model.AppUpdatePolicy
 import com.example.domain.model.UserProfile
 import com.example.domain.model.UserRole
 import com.example.domain.policy.RbacPolicy
@@ -107,5 +109,46 @@ class NotificationsAndUserDeleteUnitTest {
         assertFalse(RbacPolicy.canSendBroadcastNotification(profile("adm2", UserRole.ADMINISTRADOR, AccountStatus.PENDENTE)))
         assertFalse(RbacPolicy.canSendBroadcastNotification(profile("tec1", UserRole.TECNICO)))
         assertFalse(RbacPolicy.canSendBroadcastNotification(profile("usr1", UserRole.USUARIO)))
+    }
+
+    @Test
+    fun `app update notification routes to update mode with high priority`() {
+        val updateNotif = AppNotification(
+            id = "n-upd",
+            userId = "u1",
+            title = "Nova atualização disponível (v1.2)",
+            message = "Toque para baixar e instalar.",
+            eventType = "APP_UPDATE",
+            referenceId = "rel-1",
+            isRead = false,
+            createdAt = "2026-01-01T12:15:00Z"
+        )
+        assertEquals(NotificationDestination.AppUpdate, NotificationClassifier.destinationFor(updateNotif))
+        assertEquals("Atualização", NotificationClassifier.badgeLabel(updateNotif.eventType))
+        assertTrue(NotificationClassifier.isHighPriority(updateNotif.eventType))
+    }
+
+    @Test
+    fun `app update policy validates version code and enforces https download urls`() {
+        val newerHttps = AppRelease(
+            id = "rel-2",
+            versionCode = 2,
+            versionName = "1.2",
+            downloadUrl = "https://github.com/org/repo/releases/download/v1.2/helpdesk.apk",
+            releaseNotes = "Melhorias",
+            isMandatory = false,
+            sha256Checksum = null,
+            publishedAt = "2026-01-01T12:00:00Z"
+        )
+        val sameVersion = newerHttps.copy(versionCode = 1)
+        val insecureHttp = newerHttps.copy(downloadUrl = "http://example.com/app.apk")
+
+        assertTrue(AppUpdatePolicy.isUpdateAvailable(currentVersionCode = 1, latest = newerHttps))
+        assertFalse(AppUpdatePolicy.isUpdateAvailable(currentVersionCode = 1, latest = sameVersion))
+        assertFalse(AppUpdatePolicy.isUpdateAvailable(currentVersionCode = 1, latest = insecureHttp))
+        assertFalse(AppUpdatePolicy.isUpdateAvailable(currentVersionCode = 1, latest = null))
+        assertTrue(AppUpdatePolicy.isSafeDownloadUrl("https://github.com/org/repo/releases/download/v1.2/app.apk"))
+        assertFalse(AppUpdatePolicy.isSafeDownloadUrl("http://github.com/org/repo/releases/download/v1.2/app.apk"))
+        assertFalse(AppUpdatePolicy.isSafeDownloadUrl("file:///sdcard/app.apk"))
     }
 }

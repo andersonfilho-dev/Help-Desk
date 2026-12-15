@@ -2,6 +2,7 @@ package com.example.data.remote
 
 import com.example.domain.model.AccountStatus
 import com.example.domain.model.AppNotification
+import com.example.domain.model.AppRelease
 import com.example.domain.model.Asset
 import com.example.domain.model.AssetCondition
 import com.example.domain.model.AssetStatus
@@ -214,6 +215,7 @@ data class TicketDto(
     @Json(name = "requester_rank_level") val requesterRankLevel: Int? = null,
     @Json(name = "queue_score") val queueScore: Int? = null,
     val sector: String? = null,
+    val location: String? = null,
     val title: String? = null,
     val description: String? = null,
     val category: String? = null,
@@ -242,6 +244,7 @@ data class TicketDto(
             requesterRankLevel = requesterRankLevel ?: rank.level,
             queueScore = queueScore ?: TicketQueueSorter.computeQueueScore(rank, parsedPriority),
             sector = sector.orEmpty().ifBlank { "Não informado" },
+            location = location.orEmpty().ifBlank { "Não informado" },
             title = title.orEmpty().ifBlank { "(Sem título)" },
             description = description.orEmpty(),
             category = TicketCategory.fromApi(category),
@@ -262,11 +265,13 @@ data class TicketDto(
 
 @JsonClass(generateAdapter = true)
 data class CreateTicketDto(
+    val protocol: String,
     @Json(name = "requester_auth_id") val requesterId: String,
     @Json(name = "requester_name") val requesterName: String,
     @Json(name = "requester_rank_code") val requesterRankCode: String,
     @Json(name = "requester_rank_level") val requesterRankLevel: Int,
     val sector: String,
+    val location: String,
     val title: String,
     val description: String,
     val category: String,
@@ -570,4 +575,44 @@ data class AdminManageSectorRpcRequest(
 data class AdminToggleRankRpcRequest(
     @Json(name = "p_rank_code") val rankCode: String,
     @Json(name = "p_is_active") val isActive: Boolean
+)
+
+@JsonClass(generateAdapter = true)
+data class AppReleaseDto(
+    val id: String,
+    @Json(name = "version_code") val versionCode: Int,
+    @Json(name = "version_name") val versionName: String,
+    @Json(name = "download_url") val downloadUrl: String,
+    @Json(name = "release_notes") val releaseNotes: String? = "",
+    @Json(name = "is_mandatory") val isMandatory: Boolean? = false,
+    @Json(name = "sha256_checksum") val sha256Checksum: String? = null,
+    @Json(name = "published_at") val publishedAt: String? = null
+) {
+    fun toDomain() = AppRelease(
+        id = id,
+        versionCode = versionCode,
+        versionName = versionName,
+        downloadUrl = downloadUrl,
+        releaseNotes = releaseNotes.orEmpty(),
+        isMandatory = isMandatory == true,
+        sha256Checksum = sha256Checksum,
+        publishedAt = publishedAt.orEmpty()
+    )
+}
+
+@JsonClass(generateAdapter = true)
+data class AdminPublishAppReleaseRpcRequest(
+    @Json(name = "p_version_code") val versionCode: Int,
+    @Json(name = "p_version_name") val versionName: String,
+    @Json(name = "p_download_url") val downloadUrl: String,
+    @Json(name = "p_release_notes") val releaseNotes: String = "",
+    @Json(name = "p_is_mandatory") val isMandatory: Boolean = false,
+    @Json(name = "p_sha256_checksum") val sha256Checksum: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdateOwnProfileRpcRequest(
+    @Json(name = "p_full_name") val fullName: String,
+    @Json(name = "p_war_name") val warName: String,
+    @Json(name = "p_sector") val sector: String
 )

@@ -36,6 +36,20 @@ object SupabaseClientFactory {
             .build()
     }
 
+    /**
+     * Cliente dedicado para download de pacotes APK (ex.: GitHub Releases).
+     * Não injeta cabeçalho apikey do Supabase nem força Accept: application/json.
+     */
+    fun createDownloadOkHttpClient(): OkHttpClient {
+        return OkHttpClient.Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .callTimeout(5, TimeUnit.MINUTES)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
     fun createApiService(okHttpClient: OkHttpClient): SupabaseApiService {
         val moshi = Moshi.Builder()
             .addLast(KotlinJsonAdapterFactory())

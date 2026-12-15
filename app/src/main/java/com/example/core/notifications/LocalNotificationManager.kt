@@ -41,6 +41,7 @@ enum class NotificationChannelType(
 sealed interface NotificationDestination {
     data object AdminPanel : NotificationDestination
     data class TicketDetail(val ticketId: String) : NotificationDestination
+    data object AppUpdate : NotificationDestination
     data object None : NotificationDestination
 }
 
@@ -67,6 +68,7 @@ object NotificationClassifier {
         "TICKET_CREATED",
         "TICKET_USER_REPLY",
         "ADMIN_ANNOUNCEMENT",
+        "APP_UPDATE",
         "ACCOUNT_SUSPENDED",
         "DEVICE_REVOKED" -> true
         else -> false
@@ -81,6 +83,7 @@ object NotificationClassifier {
         "TICKET_USER_REPLY" -> "Resposta"
         "TICKET_INTERNAL_NOTE" -> "Nota Interna"
         "ADMIN_ANNOUNCEMENT" -> "Comunicado STI"
+        "APP_UPDATE" -> "Atualização"
         "ACCOUNT_APPROVED", "APPROVE", "REACTIVATE" -> "Aprovado"
         "ACCOUNT_REJECTED", "REJECT" -> "Rejeitado"
         "ACCOUNT_SUSPENDED", "SUSPEND" -> "Suspenso"
@@ -94,6 +97,7 @@ object NotificationClassifier {
         val ref = notification.referenceId?.trim().orEmpty()
         return when (type) {
             "NEW_REGISTRATION" -> NotificationDestination.AdminPanel
+            "APP_UPDATE" -> NotificationDestination.AppUpdate
             "TICKET_CREATED",
             "TICKET_ASSIGNED",
             "TICKET_STATUS_CHANGED",

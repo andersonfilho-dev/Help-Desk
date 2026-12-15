@@ -345,6 +345,7 @@ data class Ticket(
     val requesterRank: MilitaryRank = MilitaryRank.SD_EV,
     val requesterRankLevel: Int = requesterRank.level,
     val sector: String,
+    val location: String = "Não informado",
     val title: String,
     val description: String,
     val category: TicketCategory,
@@ -579,4 +580,28 @@ enum class InstitutionalSector(val label: String) {
     ALMOXARIFADO("Almoxarifado / Depósitos"),
     SAUDE("Seção de Saúde"),
     OUTRO("Outro Setor");
+}
+
+data class AppRelease(
+    val id: String,
+    val versionCode: Int,
+    val versionName: String,
+    val downloadUrl: String,
+    val releaseNotes: String = "",
+    val isMandatory: Boolean = false,
+    val sha256Checksum: String? = null,
+    val publishedAt: String = ""
+)
+
+object AppUpdatePolicy {
+    fun isUpdateAvailable(currentVersionCode: Int, latest: AppRelease?): Boolean {
+        if (latest == null) return false
+        return latest.versionCode > currentVersionCode && isSafeDownloadUrl(latest.downloadUrl)
+    }
+
+    fun isSafeDownloadUrl(url: String?): Boolean {
+        val clean = url?.trim().orEmpty()
+        if (!clean.startsWith("https://", ignoreCase = true)) return false
+        return clean.length > 12 && !clean.contains(" ")
+    }
 }

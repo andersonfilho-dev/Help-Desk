@@ -31,7 +31,10 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -62,6 +65,7 @@ import com.example.core.designsystem.ErrorRetryCard
 import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.ticketPriorityColor
 import com.example.core.designsystem.ticketStatusColor
+import com.example.domain.model.AppRelease
 import com.example.domain.model.Ticket
 import com.example.domain.policy.RbacPolicy
 import com.example.presentation.HelpDeskUiState
@@ -82,7 +86,8 @@ fun DashboardScreen(
     onOpenTicket: (String) -> Unit,
     onOpenAdmin: () -> Unit,
     onOpenReports: () -> Unit,
-    onOpenMaintenance: () -> Unit
+    onOpenMaintenance: () -> Unit,
+    onEnterUpdateMode: () -> Unit
 ) {
     val profile = uiState.currentProfile ?: return
     val metrics = uiState.metrics
@@ -175,6 +180,16 @@ fun DashboardScreen(
 
         item {
             ConnectivityBanner(isOnline = uiState.isOnline, realtimeStatus = uiState.realtimeStatus)
+        }
+
+        val pendingRelease = uiState.latestRelease
+        if (uiState.hasAvailableUpdate && pendingRelease != null) {
+            item {
+                UpdateAvailableBannerCard(
+                    release = pendingRelease,
+                    onEnterUpdateMode = onEnterUpdateMode
+                )
+            }
         }
 
         if (!uiState.errorMessage.isNullOrBlank()) {
@@ -307,6 +322,68 @@ fun DashboardScreen(
         } else {
             items(uiState.tickets.take(5), key = { it.id }) { ticket ->
                 CompactActivityTicketCard(ticket = ticket, onClick = { onOpenTicket(ticket.id) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateAvailableBannerCard(
+    release: AppRelease,
+    onEnterUpdateMode: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = BrassGold.copy(alpha = 0.14f)),
+        border = BorderStroke(1.5.dp, BrassGold.copy(alpha = 0.7f))
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.SystemUpdate,
+                    contentDescription = null,
+                    tint = BrassGold,
+                    modifier = Modifier.size(28.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Nova atualização disponível • v${release.versionName}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = release.releaseNotes.ifBlank {
+                            "Toque abaixo para entrar no Modo de Atualização, baixar e instalar a nova versão."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Button(
+                onClick = onEnterUpdateMode,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = BrassGold,
+                    contentColor = NavyDeep
+                ),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("dashboard_enter_update_mode_button")
+            ) {
+                Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Entrar no Modo de Atualização", fontWeight = FontWeight.Bold)
             }
         }
     }

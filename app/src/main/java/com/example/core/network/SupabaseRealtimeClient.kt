@@ -109,7 +109,8 @@ class SupabaseRealtimeClient(
                   "postgres_changes": [
                     {"event": "*", "schema": "public", "table": "tickets"},
                     {"event": "INSERT", "schema": "public", "table": "notifications"},
-                    {"event": "*", "schema": "public", "table": "profiles"}
+                    {"event": "*", "schema": "public", "table": "profiles"},
+                    {"event": "INSERT", "schema": "public", "table": "app_releases"}
                   ]
                 },
                 "access_token": "$accessToken"

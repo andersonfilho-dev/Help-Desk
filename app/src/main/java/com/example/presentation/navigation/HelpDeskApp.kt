@@ -60,6 +60,7 @@ import com.example.presentation.profile.ProfileScreen
 import com.example.presentation.reports.ReportsScreen
 import com.example.presentation.tickets.TicketDetailScreen
 import com.example.presentation.tickets.TicketsListScreen
+import com.example.presentation.update.UpdateModeScreen
 import com.example.ui.theme.HelpDeskTheme
 
 object Routes {
@@ -96,7 +97,22 @@ fun HelpDeskApp(viewModel: HelpDeskViewModel = viewModel()) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showRegister by remember { mutableStateOf(false) }
 
+    val forceMandatoryUpdate = uiState.hasAvailableUpdate && uiState.latestRelease?.isMandatory == true
+
     HelpDeskTheme(darkTheme = uiState.darkTheme) {
+        if (uiState.isUpdateModeActive || forceMandatoryUpdate) {
+            UpdateModeScreen(
+                latestRelease = uiState.latestRelease,
+                downloadState = uiState.updateDownloadState,
+                onCheckAgain = { viewModel.checkForAppUpdate(userInitiated = true) },
+                onStartDownload = viewModel::startUpdateDownload,
+                onInstallUpdate = viewModel::installDownloadedUpdate,
+                onRestartApp = viewModel::restartAppAfterUpdate,
+                onExit = viewModel::exitUpdateMode
+            )
+            return@HelpDeskTheme
+        }
+
         when (val gate = uiState.authState) {
             AuthGateState.Bootstrapping -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -262,7 +278,8 @@ private fun AuthenticatedShell(
                             onOpenTicket = { navController.navigate(Routes.ticketDetail(it)) },
                             onOpenAdmin = { navController.navigate(Routes.ADMIN) },
                             onOpenReports = { navController.navigate(Routes.REPORTS) },
-                            onOpenMaintenance = { navController.navigate(Routes.MAINTENANCE) }
+                            onOpenMaintenance = { navController.navigate(Routes.MAINTENANCE) },
+                            onEnterUpdateMode = viewModel::enterUpdateMode
                         )
                     }
                     composable(Routes.TICKETS) {
@@ -289,6 +306,7 @@ private fun AuthenticatedShell(
                             onRefresh = { viewModel.refreshOperationalData(silent = false) },
                             onOpenTicket = { navController.navigate(Routes.ticketDetail(it)) },
                             onOpenAdmin = { navController.navigate(Routes.ADMIN) },
+                            onOpenUpdateMode = viewModel::enterUpdateMode,
                             onSendAdminNotification = viewModel::sendAdminNotification
                         )
                     }
@@ -298,6 +316,9 @@ private fun AuthenticatedShell(
                             onToggleDarkTheme = viewModel::toggleDarkTheme,
                             onOpenAdmin = { navController.navigate(Routes.ADMIN) },
                             onOpenReports = { navController.navigate(Routes.REPORTS) },
+                            onEnterUpdateMode = viewModel::enterUpdateMode,
+                            onCheckAppUpdate = { viewModel.checkForAppUpdate(userInitiated = true) },
+                            onUpdateProfile = viewModel::updateOwnProfile,
                             onRevokeDevice = viewModel::revokeOwnDevice,
                             onLogout = viewModel::signOut
                         )
@@ -325,6 +346,7 @@ private fun AuthenticatedShell(
                             onToggleSector = viewModel::toggleSector,
                             onDeleteSector = viewModel::deleteSector,
                             onToggleRankActive = viewModel::toggleRankActive,
+                            onPublishAppRelease = viewModel::publishAppRelease,
                             onBack = { navController.popBackStack() }
                         )
                     }

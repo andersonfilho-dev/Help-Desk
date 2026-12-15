@@ -5,6 +5,7 @@ import com.example.core.security.DeviceIdentifierProvider
 import com.example.core.security.SecureSessionStore
 import com.example.data.remote.AdminManageSectorRpcRequest
 import com.example.data.remote.AdminManageUserRpcRequest
+import com.example.data.remote.AdminPublishAppReleaseRpcRequest
 import com.example.data.remote.AdminToggleRankRpcRequest
 import com.example.data.remote.AdminUpdateUserRankRpcRequest
 import com.example.data.remote.AdminUserActionRequest
@@ -22,9 +23,11 @@ import com.example.data.remote.SignInRequest
 import com.example.data.remote.SignUpRequest
 import com.example.data.remote.SupabaseApiService
 import com.example.data.remote.SupabaseErrorParser
+import com.example.data.remote.UpdateOwnProfileRpcRequest
 import com.example.data.remote.UserDeviceUpsertDto
 import kotlinx.coroutines.delay
 import com.example.domain.model.AppNotification
+import com.example.domain.model.AppRelease
 import com.example.domain.model.Asset
 import com.example.domain.model.AssetCondition
 import com.example.domain.model.AssetStatus
@@ -371,14 +374,23 @@ class HelpDeskRepository(
         } else {
             priority
         }
+        val yearStr = SimpleDateFormat("yyyy", Locale.US).format(Date())
+        val randomSuffix = (1000..9999).random()
+        val protocol = "STI-$yearStr-$randomSuffix"
+
+        val effectiveSector = sector.ifBlank { profile.sector }
+        val effectiveLocation = asset?.location?.ifBlank { effectiveSector } ?: effectiveSector
+
         val resp = api.createTicket(
             bearer = bearer,
             body = CreateTicketDto(
+                protocol = protocol,
                 requesterId = profile.id,
                 requesterName = profile.displayName,
                 requesterRankCode = profile.rank.code,
                 requesterRankLevel = profile.rank.level,
-                sector = sector.ifBlank { profile.sector },
+                sector = effectiveSector,
+                location = effectiveLocation,
                 title = title.trim(),
                 description = description.trim(),
                 category = category.apiValue,
@@ -802,6 +814,86 @@ class HelpDeskRepository(
             if (resp.isSuccessful) AppResult.Success(Unit)
             else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rpc/admin_toggle_rank"))
         }
+
+    // --- APP UPDATES ---
+    suspend fun fetchLatestAppRelease(): AppResult<AppRelease?> = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured) return@withContext AppResult.Success(null)
+        safeApiCall {
+            val resp = api.getLatestAppReleases()
+            if (resp.isSuccessful) {
+                AppResult.Success(resp.body()?.firstOrNull()?.toDomain())
+            } else if (resp.code() == 404) {
+                AppResult.Success(null)
+            } else {
+                AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rest/app_releases"))
+            }
+        }
+    }
+
+    suspend fun publishAppRelease(
+        versionCode: Int,
+        versionName: String,
+        downloadUrl: String,
+        releaseNotes: String,
+        isMandatory: Boolean
+    ): AppResult<Unit> = withAuthorizedSession { bearer, _ ->
+        val resp = api.invokeAdminPublishAppReleaseRpc(
+            bearer = bearer,
+            body = AdminPublishAppReleaseRpcRequest(
+                versionCode = versionCode,
+                versionName = versionName.trim(),
+                downloadUrl = downloadUrl.trim(),
+                releaseNotes = releaseNotes.trim(),
+                isMandatory = isMandatory
+            )
+        )
+        if (resp.isSuccessful) AppResult.Success(Unit)
+        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rpc/admin_publish_app_release"))
+    }
+
+    suspend fun updateOwnProfile(
+        fullName: String,
+        warName: String,
+        sector: String
+    ): AppResult<UserProfile> = withAuthorizedSession { bearer, session ->
+        val cleanName = fullName.trim()
+        val cleanWar = warName.trim()
+        val cleanSector = sector.trim()
+
+        val rpcResp = api.invokeUpdateOwnProfileRpc(
+            bearer = bearer,
+            body = UpdateOwnProfileRpcRequest(
+                fullName = cleanName,
+                warName = cleanWar,
+                sector = cleanSector
+            )
+        )
+        if (rpcResp.isSuccessful) {
+            return@withAuthorizedSession fetchOwnProfile(session)
+        }
+        // Fallback seguro via PATCH caso a migration 007 ainda não tenha sido aplicada
+        if (rpcResp.code() == 404) {
+            val patchResp = api.patchOwnProfile(
+                bearer = bearer,
+                idFilter = "eq.${session.userId}",
+                patch = mapOf(
+                    "full_name" to cleanName,
+                    "war_name" to cleanWar,
+                    "sector" to cleanSector,
+                    "updated_at" to nowIsoUtc()
+                )
+            )
+            if (patchResp.isSuccessful) {
+                val updated = patchResp.body()?.firstOrNull()?.toDomain()
+                if (updated != null) return@withAuthorizedSession AppResult.Success(updated)
+                return@withAuthorizedSession fetchOwnProfile(session)
+            }
+            return@withAuthorizedSession AppResult.Error(
+                parseErrorMessage(patchResp.code(), patchResp.errorBody()?.string(), "rest/profiles")
+            )
+        }
+        AppResult.Error(parseErrorMessage(rpcResp.code(), rpcResp.errorBody()?.string(), "rpc/update_own_profile"))
+    }
 
     fun computeDashboardMetrics(
         tickets: List<Ticket>,

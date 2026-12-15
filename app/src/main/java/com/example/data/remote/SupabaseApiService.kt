@@ -48,6 +48,14 @@ interface SupabaseApiService {
         @Body body: CreateProfileFallbackDto
     ): Response<List<ProfileDto>>
 
+    @Headers("Prefer: return=representation")
+    @PATCH("rest/v1/profiles")
+    suspend fun patchOwnProfile(
+        @Header("Authorization") bearer: String,
+        @Query("id") idFilter: String,
+        @Body patch: Map<String, @JvmSuppressWildcards Any>
+    ): Response<List<ProfileDto>>
+
     // --- USER DEVICES ---
     @GET("rest/v1/user_devices")
     suspend fun getDevices(
@@ -243,6 +251,14 @@ interface SupabaseApiService {
         @Query("order") order: String = "sort_order.asc,rank_level.desc"
     ): Response<List<MilitaryRankCatalogDto>>
 
+    @Headers("Cache-Control: no-cache")
+    @GET("rest/v1/app_releases")
+    suspend fun getLatestAppReleases(
+        @Query("select") select: String = "*",
+        @Query("order") order: String = "version_code.desc,published_at.desc",
+        @Query("limit") limit: Int = 1
+    ): Response<List<AppReleaseDto>>
+
     // --- PRIVILEGED SERVER-SIDE ADMIN OPERATIONS ---
     @POST("rest/v1/rpc/admin_manage_user")
     suspend fun invokeAdminManageUserRpc(
@@ -272,6 +288,18 @@ interface SupabaseApiService {
     suspend fun invokeAdminToggleRankRpc(
         @Header("Authorization") bearer: String,
         @Body body: AdminToggleRankRpcRequest
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/admin_publish_app_release")
+    suspend fun invokeAdminPublishAppReleaseRpc(
+        @Header("Authorization") bearer: String,
+        @Body body: AdminPublishAppReleaseRpcRequest
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/update_own_profile")
+    suspend fun invokeUpdateOwnProfileRpc(
+        @Header("Authorization") bearer: String,
+        @Body body: UpdateOwnProfileRpcRequest
     ): Response<ResponseBody>
 
     @POST("functions/v1/admin-manage-user")

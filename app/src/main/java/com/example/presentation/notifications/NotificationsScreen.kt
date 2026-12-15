@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -72,6 +73,7 @@ import com.example.domain.model.AppNotification
 import com.example.domain.model.UserProfile
 import com.example.domain.policy.RbacPolicy
 import com.example.presentation.HelpDeskUiState
+import com.example.ui.theme.BrassGold
 import com.example.ui.theme.StatusCritical
 import com.example.ui.theme.StatusResolved
 import com.example.ui.theme.StatusWaiting
@@ -102,6 +104,7 @@ fun NotificationsScreen(
     onRefresh: () -> Unit,
     onOpenTicket: (String) -> Unit,
     onOpenAdmin: () -> Unit,
+    onOpenUpdateMode: () -> Unit,
     onSendAdminNotification: (
         title: String,
         message: String,
@@ -280,6 +283,7 @@ fun NotificationsScreen(
                                 if (!notif.isRead) onMarkRead(notif.id)
                                 when (val dest = NotificationClassifier.destinationFor(notif)) {
                                     NotificationDestination.AdminPanel -> onOpenAdmin()
+                                    NotificationDestination.AppUpdate -> onOpenUpdateMode()
                                     is NotificationDestination.TicketDetail -> onOpenTicket(dest.ticketId)
                                     NotificationDestination.None -> Unit
                                 }
@@ -380,8 +384,14 @@ private fun NotificationItemCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (destination != NotificationDestination.None) {
+                        val actionLabel = when (destination) {
+                            NotificationDestination.AdminPanel -> "Abrir painel →"
+                            NotificationDestination.AppUpdate -> "Modo de atualização →"
+                            is NotificationDestination.TicketDetail -> "Abrir chamado →"
+                            NotificationDestination.None -> ""
+                        }
                         Text(
-                            text = if (destination is NotificationDestination.AdminPanel) "Abrir painel →" else "Abrir chamado →",
+                            text = actionLabel,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = accent
@@ -504,6 +514,7 @@ private fun SendAnnouncementDialog(
 }
 
 private fun iconFor(eventType: String): ImageVector = when (eventType.trim().uppercase()) {
+    "APP_UPDATE" -> Icons.Filled.SystemUpdate
     "NEW_REGISTRATION" -> Icons.Filled.PersonAdd
     "TICKET_CREATED", "TICKET_ASSIGNED", "TICKET_STATUS_CHANGED", "TICKET_COMMENT", "TICKET_USER_REPLY", "TICKET_INTERNAL_NOTE" ->
         Icons.Filled.ConfirmationNumber
@@ -515,6 +526,7 @@ private fun iconFor(eventType: String): ImageVector = when (eventType.trim().upp
 }
 
 private fun accentColorFor(eventType: String): Color = when (eventType.trim().uppercase()) {
+    "APP_UPDATE" -> BrassGold
     "NEW_REGISTRATION", "ADMIN_ANNOUNCEMENT", "TICKET_USER_REPLY" -> StatusWaiting
     "ACCOUNT_REJECTED", "REJECT", "ACCOUNT_SUSPENDED", "SUSPEND", "DEVICE_REVOKED", "REVOKE_DEVICE" -> StatusCritical
     "ACCOUNT_APPROVED", "APPROVE", "REACTIVATE" -> StatusResolved

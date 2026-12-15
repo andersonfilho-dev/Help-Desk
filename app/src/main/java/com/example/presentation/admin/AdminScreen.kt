@@ -86,6 +86,14 @@ fun AdminScreen(
     onToggleSector: (SectorOption) -> Unit,
     onDeleteSector: (SectorOption) -> Unit,
     onToggleRankActive: (RankCatalogItem) -> Unit,
+    onPublishAppRelease: (
+        versionCode: Int,
+        versionName: String,
+        downloadUrl: String,
+        releaseNotes: String,
+        isMandatory: Boolean,
+        onSuccess: () -> Unit
+    ) -> Unit,
     onBack: () -> Unit
 ) {
     val actor = uiState.currentProfile
@@ -217,10 +225,13 @@ fun AdminScreen(
                 AdminCatalogTab(
                     sectors = uiState.sectors,
                     ranks = uiState.rankCatalog,
+                    latestRelease = uiState.latestRelease,
+                    isLoading = uiState.isLoading,
                     onAddSector = onAddSector,
                     onToggleSector = onToggleSector,
                     onDeleteSector = onDeleteSector,
-                    onToggleRankActive = onToggleRankActive
+                    onToggleRankActive = onToggleRankActive,
+                    onPublishAppRelease = onPublishAppRelease
                 )
             } else {
                 if (uiState.auditLogs.isEmpty()) {

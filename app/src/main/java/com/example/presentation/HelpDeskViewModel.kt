@@ -5,19 +5,25 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.core.export.ReportExporter
 import com.example.core.network.NetworkMonitor
 import com.example.core.network.RealtimeStatus
 import com.example.core.network.SupabaseConfig
 import com.example.core.network.SupabaseRealtimeClient
+import com.example.core.notifications.HelpDeskSyncWorker
 import com.example.core.notifications.LocalNotificationManager
 import com.example.core.security.DeviceIdentifierProvider
 import com.example.core.security.SecureSessionStore
+import com.example.core.update.AppUpdateManager
+import com.example.core.update.UpdateDownloadState
 import com.example.data.remote.SupabaseClientFactory
 import com.example.data.repository.AppResult
 import com.example.data.repository.HelpDeskRepository
 import com.example.domain.model.AccountStatus
 import com.example.domain.model.AppNotification
+import com.example.domain.model.AppRelease
+import com.example.domain.model.AppUpdatePolicy
 import com.example.domain.model.Asset
 import com.example.domain.model.AssetCondition
 import com.example.domain.model.AssetStatus
@@ -87,6 +93,9 @@ data class HelpDeskUiState(
     val rankCatalog: List<RankCatalogItem> = MilitaryRank.entries.map {
         RankCatalogItem(it.code, it.fullName, it.shortTitle, it.group, it.level, it.isCommandPriority, true)
     },
+    val latestRelease: AppRelease? = null,
+    val isUpdateModeActive: Boolean = false,
+    val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle,
     val metrics: DashboardMetrics = DashboardMetrics()
 ) {
     val currentProfile: UserProfile?
@@ -98,6 +107,9 @@ data class HelpDeskUiState(
 
     val unreadNotificationsCount: Int
         get() = notifications.count { !it.isRead }
+
+    val hasAvailableUpdate: Boolean
+        get() = AppUpdatePolicy.isUpdateAvailable(BuildConfig.VERSION_CODE, latestRelease)
 }
 
 class HelpDeskViewModel(application: Application) : AndroidViewModel(application) {
@@ -105,13 +117,16 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
     private val sessionStore = SecureSessionStore(application)
     private val deviceProvider = DeviceIdentifierProvider(sessionStore)
     private val okHttpClient = SupabaseClientFactory.createOkHttpClient()
+    private val downloadOkHttpClient = SupabaseClientFactory.createDownloadOkHttpClient()
     private val apiService = SupabaseClientFactory.createApiService(okHttpClient)
     private val repository = HelpDeskRepository(apiService, sessionStore, deviceProvider)
     private val networkMonitor = NetworkMonitor(application)
     private val realtimeClient = SupabaseRealtimeClient(okHttpClient, viewModelScope)
     private val localNotificationManager = LocalNotificationManager(application)
+    private val appUpdateManager = AppUpdateManager(application, downloadOkHttpClient)
     private val reportExporter = ReportExporter(application)
     private var notificationPollingJob: Job? = null
+    private var updateDownloadJob: Job? = null
 
     private val _uiState = MutableStateFlow(HelpDeskUiState())
     val uiState: StateFlow<HelpDeskUiState> = _uiState.asStateFlow()
@@ -137,13 +152,19 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
             }
         }
         viewModelScope.launch {
-            realtimeClient.changeEvents.collect {
+            realtimeClient.changeEvents.collect { payload ->
+                if (payload.contains("app_releases", ignoreCase = true) ||
+                    payload.contains("APP_UPDATE", ignoreCase = true)
+                ) {
+                    checkForAppUpdate(userInitiated = false)
+                }
                 if (_uiState.value.authState is AuthGateState.Authenticated) {
                     refreshOperationalData(silent = true)
                 }
             }
         }
         refreshCatalogs()
+        checkForAppUpdate(userInitiated = false)
         bootstrapSession()
     }
 
@@ -315,6 +336,7 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
             realtimeClient.connect(session.accessToken)
             refreshOperationalData(silent = false)
             startNotificationPolling()
+            runCatching { HelpDeskSyncWorker.schedule(getApplication()) }
         } else {
             notificationPollingJob?.cancel()
             notificationPollingJob = null
@@ -389,6 +411,7 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
             if (notifRes is AppResult.Success) {
                 localNotificationManager.syncAndNotify(profile.id, notifications)
             }
+            val latestRel = (repository.fetchLatestAppRelease() as? AppResult.Success)?.data
 
             _uiState.update {
                 it.copy(
@@ -401,6 +424,7 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                     userDevices = devices,
                     allProfiles = profiles,
                     auditLogs = audits,
+                    latestRelease = latestRel ?: it.latestRelease,
                     metrics = metrics
                 )
             }
@@ -782,6 +806,195 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun checkForAppUpdate(userInitiated: Boolean = false) {
+        viewModelScope.launch {
+            if (userInitiated) {
+                _uiState.update { it.copy(updateDownloadState = UpdateDownloadState.Checking, errorMessage = null) }
+            }
+            when (val res = repository.fetchLatestAppRelease()) {
+                is AppResult.Success -> {
+                    val release = res.data
+                    _uiState.update {
+                        it.copy(
+                            latestRelease = release,
+                            updateDownloadState = if (it.updateDownloadState is UpdateDownloadState.Checking) {
+                                UpdateDownloadState.Idle
+                            } else {
+                                it.updateDownloadState
+                            },
+                            infoMessage = if (userInitiated && !AppUpdatePolicy.isUpdateAvailable(BuildConfig.VERSION_CODE, release)) {
+                                "Você já está na versão mais recente (v${BuildConfig.VERSION_NAME} • build ${BuildConfig.VERSION_CODE})."
+                            } else {
+                                it.infoMessage
+                            }
+                        )
+                    }
+                }
+                is AppResult.Error -> {
+                    if (userInitiated) {
+                        _uiState.update {
+                            it.copy(
+                                updateDownloadState = UpdateDownloadState.Error(res.message),
+                                errorMessage = res.message
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun enterUpdateMode() {
+        _uiState.update {
+            it.copy(
+                isUpdateModeActive = true,
+                updateDownloadState = UpdateDownloadState.Idle
+            )
+        }
+        checkForAppUpdate(userInitiated = false)
+    }
+
+    fun exitUpdateMode() {
+        val mandatory = _uiState.value.latestRelease?.isMandatory == true && _uiState.value.hasAvailableUpdate
+        if (mandatory) return
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        _uiState.update {
+            it.copy(
+                isUpdateModeActive = false,
+                updateDownloadState = UpdateDownloadState.Idle
+            )
+        }
+    }
+
+    fun startUpdateDownload() {
+        val release = _uiState.value.latestRelease ?: return
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    updateDownloadState = UpdateDownloadState.Downloading(0f, 0L, -1L),
+                    errorMessage = null
+                )
+            }
+            val result = appUpdateManager.downloadAndVerifyRelease(release) { progressState ->
+                _uiState.update { it.copy(updateDownloadState = progressState) }
+            }
+            result.onSuccess { readyState ->
+                _uiState.update { it.copy(updateDownloadState = readyState) }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        updateDownloadState = UpdateDownloadState.Error(
+                            err.message ?: "Não foi possível baixar a atualização."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun installDownloadedUpdate() {
+        val release = _uiState.value.latestRelease ?: return
+        val opened = appUpdateManager.openExternalReleaseDownload(release.downloadUrl)
+        if (opened) {
+            _uiState.update {
+                it.copy(updateDownloadState = UpdateDownloadState.HandedOffToSystem(release.downloadUrl))
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    updateDownloadState = UpdateDownloadState.Error(
+                        "Não foi possível abrir o link de instalação no navegador do aparelho."
+                    )
+                )
+            }
+        }
+    }
+
+    fun restartAppAfterUpdate() {
+        appUpdateManager.restartApplication()
+    }
+
+    fun publishAppRelease(
+        versionCode: Int,
+        versionName: String,
+        downloadUrl: String,
+        releaseNotes: String,
+        isMandatory: Boolean,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            when (val res = repository.publishAppRelease(versionCode, versionName, downloadUrl, releaseNotes, isMandatory)) {
+                is AppResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            infoMessage = "Atualização v$versionName (build $versionCode) publicada! Todos os celulares foram notificados."
+                        )
+                    }
+                    checkForAppUpdate(userInitiated = false)
+                    refreshOperationalData(silent = true)
+                    onSuccess()
+                }
+                is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
+            }
+        }
+    }
+
+    fun updateOwnProfile(
+        fullName: String,
+        warName: String,
+        sector: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        val current = _uiState.value.currentProfile ?: return
+        val cleanName = fullName.trim()
+        val cleanWar = warName.trim()
+        val cleanSector = sector.trim()
+
+        if (cleanName.length < 3) {
+            _uiState.update { it.copy(errorMessage = "Informe seu nome completo (mínimo 3 caracteres).") }
+            return
+        }
+        if (current.bond.requiresMilitaryRank && cleanWar.length < 2) {
+            _uiState.update { it.copy(errorMessage = "Informe seu nome de guerra (mínimo 2 caracteres).") }
+            return
+        }
+        if (cleanSector.length < 2) {
+            _uiState.update { it.copy(errorMessage = "Selecione um setor válido.") }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            when (val res = repository.updateOwnProfile(cleanName, cleanWar, cleanSector)) {
+                is AppResult.Success -> {
+                    val updatedProfile = res.data
+                    _uiState.update { state ->
+                        val updatedGate = when (val gate = state.authState) {
+                            is AuthGateState.Authenticated -> gate.copy(profile = updatedProfile)
+                            is AuthGateState.RestrictedAccount -> gate.copy(profile = updatedProfile)
+                            else -> gate
+                        }
+                        state.copy(
+                            isLoading = false,
+                            authState = updatedGate,
+                            allProfiles = state.allProfiles.map {
+                                if (it.id == updatedProfile.id) updatedProfile else it
+                            },
+                            infoMessage = "Informações do perfil atualizadas com sucesso!"
+                        )
+                    }
+                    onSuccess()
+                    refreshOperationalData(silent = true)
+                }
+                is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
+            }
+        }
+    }
+
     fun exportCsvReport(filteredTickets: List<Ticket>, onUriReady: (Uri) -> Unit) {
         viewModelScope.launch {
             val uri = withContext(Dispatchers.IO) { reportExporter.exportTicketsCsv(filteredTickets) }
@@ -800,6 +1013,7 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
     }
 
     override fun onCleared() {
+        updateDownloadJob?.cancel()
         notificationPollingJob?.cancel()
         realtimeClient.disconnect()
         super.onCleared()
