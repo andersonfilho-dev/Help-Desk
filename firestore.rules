@@ -1,0 +1,208 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HARDENED HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (request.auth.token.email == 'anderbloxbr@gmail.com' && request.auth.token.email_verified == true)
+      );
+    }
+
+    function isValidBoundedUidList(list) {
+      return list is list &&
+        list.size() >= 1 &&
+        list.size() <= 20 &&
+        list[0] is string &&
+        list[0].size() >= 1 &&
+        list[0].size() <= 128;
+    }
+
+    // --- VALIDATION BLUEPRINTS ---
+    function isValidChatProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
+        (!('sector' in data) || (data.sector is string && data.sector.size() <= 80)) &&
+        (!('roleLabel' in data) || (data.roleLabel is string && data.roleLabel.size() <= 40)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidChatRoom(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.channelType in ['TICKET', 'SUPPORT_DESK', 'STI_TEAM'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 180)) &&
+        (!('ticketId' in data) || (data.ticketId is string && data.ticketId.size() <= 128 && (data.ticketId.size() == 0 || data.ticketId.matches('^[a-zA-Z0-9_\\-]+$')))) &&
+        (!('ticketCode' in data) || (data.ticketCode is string && data.ticketCode.size() <= 40)) &&
+        data.status in ['OPEN', 'CLOSED'] &&
+        isValidBoundedUidList(data.memberUids) &&
+        data.ownerUid in data.memberUids &&
+        (!('lastMessagePreview' in data) || (data.lastMessagePreview is string && data.lastMessagePreview.size() <= 200)) &&
+        (!('lastMessageSender' in data) || (data.lastMessageSender is string && data.lastMessageSender.size() <= 80)) &&
+        data.messageCount is int && data.messageCount >= 0 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidChatMessage(data, roomId) {
+      return data.roomId is string && data.roomId == roomId && isValidId(data.roomId) &&
+        data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
+        (!('senderRoleLabel' in data) || (data.senderRoleLabel is string && data.senderRoleLabel.size() <= 40)) &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 1500 &&
+        data.internalNote is bool &&
+        isValidBoundedUidList(data.memberUids) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- ADMINS (server-managed only) ---
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list, create, update, delete: if false;
+    }
+
+    // --- CHAT PROFILES (strictly owner-scoped) ---
+    match /chat_profiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        incoming().userId == request.auth.uid &&
+        incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'sector', 'roleLabel', 'createdAt', 'updatedAt']) &&
+        isValidChatProfile(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidChatProfile(incoming()) &&
+        request.auth.uid == userId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'sector', 'roleLabel', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+    }
+
+    // --- CHAT ROOMS ---
+    match /chat_rooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId) &&
+        (request.auth.uid in resource.data.memberUids || isAdmin());
+
+      allow list: if isSignedIn() &&
+        (request.auth.uid in resource.data.memberUids || isAdmin());
+
+      allow create: if isSignedIn() &&
+        isValidId(roomId) &&
+        incoming().keys().hasAll(['ownerUid', 'channelType', 'title', 'status', 'memberUids', 'messageCount', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['ownerUid', 'channelType', 'title', 'subtitle', 'ticketId', 'ticketCode', 'status', 'memberUids', 'lastMessagePreview', 'lastMessageSender', 'messageCount', 'createdAt', 'updatedAt']) &&
+        isValidChatRoom(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        request.auth.uid in incoming().memberUids &&
+        incoming().status == 'OPEN' &&
+        incoming().messageCount == 0 &&
+        (incoming().channelType != 'STI_TEAM' || isAdmin());
+
+      allow update: if isSignedIn() &&
+        isValidId(roomId) &&
+        isValidChatRoom(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().channelType == existing().channelType &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          // Admin escape hatch (can update metadata, members, or reopen/close)
+          (isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'status', 'memberUids', 'lastMessagePreview', 'lastMessageSender', 'messageCount', 'updatedAt'])) ||
+          // Action 1: Member updates last message preview & increments messageCount while OPEN
+          (existing().status == 'OPEN' &&
+            request.auth.uid in existing().memberUids &&
+            incoming().status == existing().status &&
+            incoming().memberUids == existing().memberUids &&
+            incoming().messageCount == existing().messageCount + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastMessagePreview', 'lastMessageSender', 'messageCount', 'updatedAt'])) ||
+          // Action 2: Owner closes an OPEN room (terminal state transition)
+          (existing().status == 'OPEN' &&
+            request.auth.uid == existing().ownerUid &&
+            incoming().status == 'CLOSED' &&
+            incoming().memberUids == existing().memberUids &&
+            incoming().messageCount == existing().messageCount &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+
+      allow delete: if isSignedIn() && isValidId(roomId) && isAdmin();
+
+      // --- CHAT MESSAGES SUBCOLLECTION ---
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(messageId) &&
+          (request.auth.uid in resource.data.memberUids || isAdmin()) &&
+          (!resource.data.internalNote || isAdmin());
+
+        allow list: if isSignedIn() &&
+          (request.auth.uid in resource.data.memberUids || isAdmin());
+
+        allow create: if isSignedIn() &&
+          isValidId(roomId) &&
+          isValidId(messageId) &&
+          incoming().keys().hasAll(['roomId', 'senderUid', 'senderName', 'body', 'internalNote', 'memberUids', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['roomId', 'senderUid', 'senderName', 'senderRoleLabel', 'body', 'internalNote', 'memberUids', 'createdAt', 'updatedAt']) &&
+          isValidChatMessage(incoming(), roomId) &&
+          incoming().senderUid == request.auth.uid &&
+          request.auth.uid in incoming().memberUids &&
+          (!incoming().internalNote || (isAdmin() && incoming().memberUids.size() == 1 && incoming().memberUids[0] == request.auth.uid)) &&
+          exists(/databases/$(database)/documents/chat_rooms/$(roomId)) &&
+          (
+            isAdmin() ||
+            (
+              get(/databases/$(database)/documents/chat_rooms/$(roomId)).data.status == 'OPEN' &&
+              request.auth.uid in get(/databases/$(database)/documents/chat_rooms/$(roomId)).data.memberUids &&
+              incoming().memberUids == get(/databases/$(database)/documents/chat_rooms/$(roomId)).data.memberUids
+            )
+          );
+
+        allow update: if isSignedIn() &&
+          isValidId(roomId) &&
+          isValidId(messageId) &&
+          isValidChatMessage(incoming(), roomId) &&
+          incoming().roomId == existing().roomId &&
+          incoming().senderUid == existing().senderUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().memberUids == existing().memberUids &&
+          (
+            (isAdmin() &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['body', 'internalNote', 'updatedAt'])) ||
+            (request.auth.uid == existing().senderUid &&
+              incoming().internalNote == existing().internalNote &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['body', 'updatedAt']))
+          );
+
+        allow delete: if isSignedIn() && isValidId(roomId) && isValidId(messageId) &&
+          (request.auth.uid == existing().senderUid || isAdmin());
+      }
+    }
+  }
+}

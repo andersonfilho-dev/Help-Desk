@@ -1,0 +1,216 @@
+{
+  "entities": {
+    "ChatProfile": {
+      "title": "ChatProfile",
+      "description": "Perfil de identificação do usuário no módulo de chat em tempo real no Firestore (sem PII sensível).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID do Firebase Authentication do proprietário."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Nome institucional exibido nos balões de chat (ex.: Sgt Silva)."
+        },
+        "sector": {
+          "type": "string",
+          "description": "Seção ou setor institucional."
+        },
+        "roleLabel": {
+          "type": "string",
+          "description": "Rótulo informativo do perfil no Help Desk (apenas exibição)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp do servidor (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp do servidor (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatRoom": {
+      "title": "ChatRoom",
+      "description": "Sala de chat em tempo real (Chamado, Plantão STI ou Sala Interna STI).",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "UID do Firebase Authentication do criador da sala."
+        },
+        "channelType": {
+          "type": "string",
+          "enum": [
+            "TICKET",
+            "SUPPORT_DESK",
+            "STI_TEAM"
+          ],
+          "description": "Tipo do canal de chat."
+        },
+        "title": {
+          "type": "string",
+          "description": "Título da conversa."
+        },
+        "subtitle": {
+          "type": "string",
+          "description": "Subtítulo opcional (ex.: setor ou protocolo do chamado)."
+        },
+        "ticketId": {
+          "type": "string",
+          "description": "ID opcional do chamado no Supabase quando channelType == TICKET."
+        },
+        "ticketCode": {
+          "type": "string",
+          "description": "Código legível opcional do chamado (ex.: HD-2026-0001)."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "OPEN",
+            "CLOSED"
+          ],
+          "description": "Estado da conversa. CLOSED bloqueia novas alterações por usuários comuns."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Lista limitada (<= 20) de UIDs participantes autorizados."
+        },
+        "lastMessagePreview": {
+          "type": "string",
+          "description": "Resumo da última mensagem enviada."
+        },
+        "lastMessageSender": {
+          "type": "string",
+          "description": "Nome do remetente da última mensagem."
+        },
+        "messageCount": {
+          "type": "integer",
+          "description": "Contador de mensagens enviadas na sala."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp do servidor (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp do servidor (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "channelType",
+        "title",
+        "status",
+        "memberUids",
+        "messageCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Mensagem individual enviada dentro de uma sala de chat.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "description": "ID da sala pai."
+        },
+        "senderUid": {
+          "type": "string",
+          "description": "UID do Firebase Auth do remetente."
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Nome institucional do remetente."
+        },
+        "senderRoleLabel": {
+          "type": "string",
+          "description": "Rótulo de exibição do perfil do remetente."
+        },
+        "body": {
+          "type": "string",
+          "description": "Conteúdo textual da mensagem (1 a 1500 caracteres)."
+        },
+        "internalNote": {
+          "type": "boolean",
+          "description": "Indica se a mensagem é nota interna da equipe STI."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Lista desnormalizada (<= 20) de UIDs participantes para leitura sem get()."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp do servidor (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp do servidor (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "roomId",
+        "senderUid",
+        "senderName",
+        "body",
+        "internalNote",
+        "memberUids",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Registro administrativo somente leitura para controle de privilégios STI no Firestore.",
+      "type": "object",
+      "properties": {
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Data de concessão do privilégio."
+        }
+      }
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": {
+        "$ref": "#/entities/AdminRecord"
+      },
+      "description": "Lista de administradores autorizados da STI (gerenciada apenas fora do cliente)."
+    },
+    "/chat_profiles/{userId}": {
+      "schema": {
+        "$ref": "#/entities/ChatProfile"
+      },
+      "description": "Perfil de chat de cada usuário autenticado pelo Google Sign-In."
+    },
+    "/chat_rooms/{roomId}": {
+      "schema": {
+        "$ref": "#/entities/ChatRoom"
+      },
+      "description": "Salas de chat em tempo real (Chamados, Plantão STI e Equipe STI)."
+    },
+    "/chat_rooms/{roomId}/messages/{messageId}": {
+      "schema": {
+        "$ref": "#/entities/ChatMessage"
+      },
+      "description": "Mensagens em tempo real de cada sala de chat."
+    }
+  }
+}
