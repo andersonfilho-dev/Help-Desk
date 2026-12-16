@@ -16,6 +16,8 @@ import com.example.data.remote.CreateTicketAttachmentDto
 import com.example.data.remote.CreateTicketCommentDto
 import com.example.data.remote.CreateTicketDto
 import com.example.data.remote.CreateTicketHistoryDto
+import com.example.data.remote.DeviceTokenUpsertDto
+import com.example.data.remote.MarkNotificationOpenedRpcRequest
 import com.example.data.remote.RecoverPasswordRequest
 import com.example.data.remote.RefreshTokenRequest
 import com.example.data.remote.SendAdminNotificationRpcRequest
@@ -24,6 +26,7 @@ import com.example.data.remote.SignUpRequest
 import com.example.data.remote.SupabaseApiService
 import com.example.data.remote.SupabaseErrorParser
 import com.example.data.remote.UpdateOwnProfileRpcRequest
+import com.example.data.remote.UpdatePasswordRequest
 import com.example.data.remote.UserDeviceUpsertDto
 import kotlinx.coroutines.delay
 import com.example.domain.model.AppNotification
@@ -56,6 +59,8 @@ import com.example.domain.model.UserDevice
 import com.example.domain.model.UserProfile
 import com.example.domain.model.UserRole
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -76,30 +81,99 @@ sealed class AppResult<out T> {
 class HelpDeskRepository(
     private val api: SupabaseApiService,
     private val sessionStore: SecureSessionStore,
-    private val deviceProvider: DeviceIdentifierProvider
+    private val deviceProvider: DeviceIdentifierProvider,
+    private val isBackendConfigured: () -> Boolean = { SupabaseConfig.isConfigured }
 ) {
     private val allowedMimeTypes = setOf("image/jpeg", "image/png", "image/webp", "application/pdf")
     private val maxAttachmentBytes = 10L * 1024L * 1024L
 
     suspend fun getDeviceMetadata(): DeviceMetadata = deviceProvider.collectMetadata()
 
-    suspend fun restoreSessionAndProfile(): AppResult<Pair<AuthSession, UserProfile>?> = withContext(Dispatchers.IO) {
-        if (!SupabaseConfig.isConfigured) return@withContext AppResult.Success(null)
+    suspend fun setRememberUser(enabled: Boolean) {
+        sessionStore.setRememberUser(enabled)
+    }
+
+    suspend fun keepSessionAlive(forceRefresh: Boolean = false): AppResult<AuthSession?> = withContext(Dispatchers.IO) {
+        if (!isBackendConfigured()) return@withContext AppResult.Success(null)
         val saved = sessionStore.readSession() ?: return@withContext AppResult.Success(null)
-        val activeSession = ensureValidSession(saved) ?: run {
-            sessionStore.clearSession()
-            return@withContext AppResult.Error("Sessão expirada. Faça login novamente.", isSessionExpired = true)
-        }
-        when (val profileRes = fetchOwnProfile(activeSession)) {
-            is AppResult.Success -> {
-                registerCurrentDevice(activeSession)
-                AppResult.Success(activeSession to profileRes.data)
+        when (val outcome = ensureValidSession(saved, forceRefresh = forceRefresh)) {
+            is SessionRefreshOutcome.Valid -> AppResult.Success(outcome.session)
+            is SessionRefreshOutcome.TransientFailure -> AppResult.Error(outcome.message, isSessionExpired = false)
+            is SessionRefreshOutcome.InvalidSession -> {
+                sessionStore.clearSession()
+                AppResult.Error(outcome.message, isSessionExpired = true)
             }
-            is AppResult.Error -> profileRes
         }
     }
 
-    suspend fun signIn(email: String, password: String): AppResult<Pair<AuthSession, UserProfile>> =
+    suspend fun restoreSessionAndProfile(): AppResult<Pair<AuthSession, UserProfile>?> = withContext(Dispatchers.IO) {
+        if (!isBackendConfigured()) return@withContext AppResult.Success(null)
+        val saved = sessionStore.readSession() ?: return@withContext AppResult.Success(null)
+        val rememberEnabled = sessionStore.isRememberUserEnabled()
+        val cachedProfile = sessionStore.readCachedProfile()
+
+        val activeSession = when (val outcome = ensureValidSession(saved)) {
+            is SessionRefreshOutcome.Valid -> outcome.session
+            is SessionRefreshOutcome.InvalidSession -> {
+                sessionStore.clearSession()
+                return@withContext AppResult.Error(outcome.message, isSessionExpired = true)
+            }
+            is SessionRefreshOutcome.TransientFailure -> {
+                if (rememberEnabled && cachedProfile != null) {
+                    return@withContext AppResult.Success(saved to cachedProfile)
+                }
+                return@withContext AppResult.Error(outcome.message, isSessionExpired = false)
+            }
+        }
+
+        var profileRes = fetchOwnProfile(activeSession)
+        if (profileRes is AppResult.Error && profileRes.isSessionExpired) {
+            when (val retryOutcome = ensureValidSession(activeSession, forceRefresh = true)) {
+                is SessionRefreshOutcome.Valid -> {
+                    profileRes = fetchOwnProfile(retryOutcome.session)
+                    if (profileRes is AppResult.Success) {
+                        sessionStore.saveCachedProfile(profileRes.data)
+                        registerCurrentDevice(retryOutcome.session)
+                        return@withContext AppResult.Success(retryOutcome.session to profileRes.data)
+                    }
+                }
+                is SessionRefreshOutcome.InvalidSession -> {
+                    sessionStore.clearSession()
+                    return@withContext AppResult.Error(retryOutcome.message, isSessionExpired = true)
+                }
+                is SessionRefreshOutcome.TransientFailure -> {
+                    if (rememberEnabled && cachedProfile != null) {
+                        return@withContext AppResult.Success(activeSession to cachedProfile)
+                    }
+                    return@withContext AppResult.Error(retryOutcome.message, isSessionExpired = false)
+                }
+            }
+        }
+
+        when (val finalRes = profileRes) {
+            is AppResult.Success -> {
+                sessionStore.saveCachedProfile(finalRes.data)
+                registerCurrentDevice(activeSession)
+                AppResult.Success(activeSession to finalRes.data)
+            }
+            is AppResult.Error -> {
+                if (finalRes.isSessionExpired) {
+                    sessionStore.clearSession()
+                    finalRes
+                } else if (rememberEnabled && cachedProfile != null) {
+                    AppResult.Success(activeSession to cachedProfile)
+                } else {
+                    finalRes
+                }
+            }
+        }
+    }
+
+    suspend fun signIn(
+        email: String,
+        password: String,
+        rememberUser: Boolean = true
+    ): AppResult<Pair<AuthSession, UserProfile>> =
         withContext(Dispatchers.IO) {
             if (!SupabaseConfig.isConfigured) {
                 return@withContext AppResult.Error("Supabase ainda não configurado. Informe SUPABASE_URL e SUPABASE_ANON_KEY no painel Secrets.")
@@ -119,7 +193,7 @@ class HelpDeskRepository(
                 val resolvedEmail = (body.user.email ?: email).trim().lowercase()
                 val expiresAt = body.expiresAt ?: (System.currentTimeMillis() / 1000L + (body.expiresIn ?: 3600L))
                 val session = AuthSession(token, refresh, userId, resolvedEmail, expiresAt)
-                sessionStore.saveSession(session)
+                sessionStore.saveSession(session, rememberUserOverride = rememberUser)
 
                 var profileRes = fetchOwnProfile(session)
                 if (profileRes is AppResult.Error && profileRes.message.contains("Perfil não encontrado")) {
@@ -151,8 +225,10 @@ class HelpDeskRepository(
                     sessionStore.clearSession()
                     return@safeApiCall profileRes
                 }
+                val profile = (profileRes as AppResult.Success).data
+                sessionStore.saveCachedProfile(profile, rememberUserOverride = rememberUser)
                 registerCurrentDevice(session)
-                AppResult.Success(session to (profileRes as AppResult.Success).data)
+                AppResult.Success(session to profile)
             }
         }
 
@@ -228,6 +304,7 @@ class HelpDeskRepository(
                 }
 
                 if (profileRes is AppResult.Success) {
+                    sessionStore.saveCachedProfile(profileRes.data)
                     registerCurrentDevice(session)
                     AppResult.Success(session to profileRes.data)
                 } else {
@@ -291,12 +368,116 @@ class HelpDeskRepository(
         }
     }
 
+    suspend fun changePassword(newPassword: String): AppResult<Unit> = withAuthorizedSession { bearer, _ ->
+        val cleanPassword = newPassword.trim()
+        if (cleanPassword.length < 8) {
+            return@withAuthorizedSession AppResult.Error("A nova senha deve conter pelo menos 8 caracteres.")
+        }
+        val resp = api.updateUserPassword(
+            bearer = bearer,
+            body = UpdatePasswordRequest(password = cleanPassword)
+        )
+        if (resp.isSuccessful) {
+            AppResult.Success(Unit)
+        } else {
+            AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "auth"))
+        }
+    }
+
     suspend fun signOut(): Unit = withContext(Dispatchers.IO) {
         val current = sessionStore.readSession()
-        if (current != null && SupabaseConfig.isConfigured) {
-            runCatching { api.signOut("Bearer ${current.accessToken}") }
+        if (current != null && isBackendConfigured()) {
+            val bearer = "Bearer ${current.accessToken}"
+            val meta = runCatching { deviceProvider.collectMetadata() }.getOrNull()
+            if (meta != null) {
+                val now = nowIsoUtc()
+                // Limpa fcm_token em public.user_devices filtrando estritamente por (user_id, installation_uuid)
+                runCatching {
+                    api.patchDeviceByInstallation(
+                        bearer = bearer,
+                        userIdFilter = "eq.${current.userId}",
+                        installationUuidFilter = "eq.${meta.installationUuid}",
+                        patch = mapOf(
+                            "fcm_token" to null,
+                            "last_seen_at" to now
+                        )
+                    )
+                }
+                // Compatibilidade retroativa com public.device_tokens (se migration 010 aplicada)
+                runCatching {
+                    api.deactivateDeviceToken(
+                        bearer = bearer,
+                        userIdFilter = "eq.${current.userId}",
+                        installationIdFilter = "eq.${meta.installationUuid}",
+                        patch = mapOf("active" to false, "updated_at" to now)
+                    )
+                }
+            }
+            runCatching { api.signOut(bearer) }
         }
         sessionStore.clearSession()
+    }
+
+    suspend fun registerFcmDeviceToken(session: AuthSession, fcmToken: String): AppResult<Unit> = withContext(Dispatchers.IO) {
+        val cleanToken = fcmToken.trim()
+        if (cleanToken.isBlank() || !isBackendConfigured()) {
+            return@withContext AppResult.Success(Unit)
+        }
+        safeApiCall {
+            val meta = deviceProvider.collectMetadata()
+            val now = nowIsoUtc()
+            val bearer = "Bearer ${session.accessToken}"
+
+            // 1. Garante registro do aparelho em public.user_devices (sem sobrescrever is_revoked)
+            runCatching {
+                api.upsertDevice(
+                    bearer = bearer,
+                    body = UserDeviceUpsertDto(
+                        userId = session.userId,
+                        installationUuid = meta.installationUuid,
+                        manufacturer = meta.manufacturer,
+                        model = meta.model,
+                        androidVersion = meta.androidVersion,
+                        apiLevel = meta.apiLevel,
+                        appVersion = meta.appVersion,
+                        lastSeenAt = now
+                    )
+                )
+            }
+
+            // 2. Atualiza fcm_token diretamente em public.user_devices filtrando por (user_id, installation_uuid)
+            val devicePatchResp = api.patchDeviceByInstallation(
+                bearer = bearer,
+                userIdFilter = "eq.${session.userId}",
+                installationUuidFilter = "eq.${meta.installationUuid}",
+                patch = mapOf(
+                    "fcm_token" to cleanToken,
+                    "last_seen_at" to now
+                )
+            )
+
+            // 3. Compatibilidade retroativa (best-effort) com public.device_tokens caso exista no banco
+            runCatching {
+                api.upsertDeviceToken(
+                    bearer = bearer,
+                    body = DeviceTokenUpsertDto(
+                        userId = session.userId,
+                        installationId = meta.installationUuid,
+                        fcmToken = cleanToken,
+                        deviceModel = meta.model,
+                        manufacturer = meta.manufacturer,
+                        androidVersion = meta.androidVersion,
+                        appVersion = meta.appVersion,
+                        active = true,
+                        updatedAt = now,
+                        lastSeenAt = now
+                    )
+                )
+            }
+
+            if (devicePatchResp.isSuccessful) AppResult.Success(Unit)
+            else AppResult.Error(parseErrorMessage(devicePatchResp.code(), devicePatchResp.errorBody()?.string()))
+        }
     }
 
     suspend fun fetchOwnProfile(session: AuthSession): AppResult<UserProfile> = withContext(Dispatchers.IO) {
@@ -342,21 +523,26 @@ class HelpDeskRepository(
     }
 
     suspend fun revokeOwnDevice(deviceId: String): AppResult<Unit> = withAuthorizedSession { bearer, _ ->
-        val resp = api.patchDevice(bearer = bearer, idFilter = "eq.$deviceId", patch = mapOf("is_revoked" to true))
+        val resp = api.patchDevice(
+            bearer = bearer,
+            idFilter = "eq.$deviceId",
+            patch = mapOf("is_revoked" to true, "fcm_token" to null)
+        )
         if (resp.isSuccessful) AppResult.Success(Unit)
         else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
     }
 
-    suspend fun registerFcmToken(session: AuthSession, fcmToken: String): AppResult<Unit> = withContext(Dispatchers.IO) {
-        safeApiCall {
-            val resp = api.patchDevice(
-                bearer = "Bearer ${session.accessToken}",
-                idFilter = "eq.${session.userId}",
-                patch = mapOf("fcm_token" to fcmToken)
+    suspend fun markNotificationOpened(notificationId: String): AppResult<Unit> = withAuthorizedSession { bearer, _ ->
+        val cleanId = notificationId.trim()
+        if (cleanId.isBlank()) return@withAuthorizedSession AppResult.Success(Unit)
+        runCatching { api.markNotificationRead(bearer = bearer, idFilter = "eq.$cleanId") }
+        runCatching {
+            api.invokeMarkNotificationOpenedRpc(
+                bearer = bearer,
+                body = MarkNotificationOpenedRpcRequest(notificationId = cleanId)
             )
-            if (resp.isSuccessful) AppResult.Success(Unit)
-            else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
         }
+        AppResult.Success(Unit)
     }
 
     // --- TICKETS ---
@@ -372,26 +558,55 @@ class HelpDeskRepository(
         }
     }
 
+    suspend fun fetchTicketById(ticketId: String): AppResult<Ticket?> = withAuthorizedSession { bearer, _ ->
+        val cleanId = ticketId.trim()
+        if (cleanId.isBlank()) return@withAuthorizedSession AppResult.Success(null)
+        val resp = api.getTicketById(bearer = bearer, idFilter = "eq.$cleanId")
+        if (resp.isSuccessful) {
+            AppResult.Success(resp.body()?.firstOrNull()?.toDomain())
+        } else {
+            AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
+        }
+    }
+
     suspend fun createTicket(
         profile: UserProfile,
         title: String,
         description: String,
         category: TicketCategory,
         priority: TicketPriority,
+        sector: String,
         location: String,
         asset: Asset?,
-        attachments: List<TicketAttachment> = emptyList()
+        clientProtocol: String? = null
     ): AppResult<Ticket> = withAuthorizedSession { bearer, _ ->
+        val cleanTitle = title.trim()
+        val cleanDesc = description.trim()
+        val cleanSector = sector.trim()
+        val cleanLocation = location.trim()
+        if (cleanTitle.length < 4) {
+            return@withAuthorizedSession AppResult.Error("Informe um título objetivo com pelo menos 4 caracteres.")
+        }
+        if (cleanDesc.length < 8) {
+            return@withAuthorizedSession AppResult.Error("Descreva o problema com pelo menos 8 caracteres.")
+        }
+        if (cleanSector.isBlank()) {
+            return@withAuthorizedSession AppResult.Error("Selecione o setor solicitante.")
+        }
+        if (cleanLocation.isBlank()) {
+            return@withAuthorizedSession AppResult.Error("Informe a localização do atendimento antes de enviar.")
+        }
+
         val effectivePriority = if (profile.rank.isCommandPriority && priority in setOf(TicketPriority.BAIXA, TicketPriority.MEDIA)) {
             TicketPriority.ALTA
         } else {
             priority
         }
-        val yearStr = SimpleDateFormat("yyyy", Locale.US).format(Date())
-        val randomSuffix = (1000..9999).random()
-        val protocol = "STI-$yearStr-$randomSuffix"
-
-        val effectiveLocation = location.ifBlank { asset?.location?.ifBlank { profile.sector } ?: profile.sector }
+        val protocol = clientProtocol?.trim()?.takeIf { it.isNotBlank() } ?: run {
+            val yearStr = SimpleDateFormat("yyyy", Locale.US).format(Date())
+            val uniqueSuffix = UUID.randomUUID().toString().replace("-", "").take(6).uppercase(Locale.US)
+            "STI-$yearStr-$uniqueSuffix"
+        }
 
         val resp = api.createTicket(
             bearer = bearer,
@@ -401,10 +616,10 @@ class HelpDeskRepository(
                 requesterName = profile.displayName,
                 requesterRankCode = profile.rank.code,
                 requesterRankLevel = profile.rank.level,
-                sector = profile.sector,
-                location = effectiveLocation,
-                title = title.trim(),
-                description = description.trim(),
+                sector = cleanSector,
+                location = cleanLocation,
+                title = cleanTitle,
+                description = cleanDesc,
                 category = category.apiValue,
                 priority = effectivePriority.apiValue,
                 assetId = asset?.id,
@@ -424,24 +639,6 @@ class HelpDeskRepository(
                         newValue = created.status.label
                     )
                 )
-            }
-            // Upload attachments if any
-            attachments.forEach { att ->
-                if (att.storagePath.isNotBlank() && att.mimeType.isNotBlank()) {
-                    runCatching {
-                        api.registerTicketAttachment(
-                            bearer = bearer,
-                            body = CreateTicketAttachmentDto(
-                                ticketId = created.id,
-                                uploadedBy = profile.id,
-                                fileName = att.fileName,
-                                storagePath = att.storagePath,
-                                mimeType = att.mimeType,
-                                sizeBytes = att.sizeBytes
-                            )
-                        )
-                    }
-                }
             }
             AppResult.Success(created)
         } else {
@@ -963,35 +1160,106 @@ class HelpDeskRepository(
         )
     }
 
+    private sealed interface SessionRefreshOutcome {
+        data class Valid(val session: AuthSession) : SessionRefreshOutcome
+        data class TransientFailure(val message: String) : SessionRefreshOutcome
+        data class InvalidSession(val message: String) : SessionRefreshOutcome
+    }
+
     private suspend fun <T> withAuthorizedSession(
         block: suspend (bearer: String, session: AuthSession) -> AppResult<T>
     ): AppResult<T> = withContext(Dispatchers.IO) {
-        if (!SupabaseConfig.isConfigured) {
+        if (!isBackendConfigured()) {
             return@withContext AppResult.Error("Supabase ainda não configurado.")
         }
         val saved = sessionStore.readSession()
             ?: return@withContext AppResult.Error("Sessão expirada. Faça login novamente.", isSessionExpired = true)
-        val valid = ensureValidSession(saved) ?: run {
-            sessionStore.clearSession()
-            return@withContext AppResult.Error("Sessão expirada. Faça login novamente.", isSessionExpired = true)
+
+        val valid = when (val outcome = ensureValidSession(saved)) {
+            is SessionRefreshOutcome.Valid -> outcome.session
+            is SessionRefreshOutcome.TransientFailure -> {
+                return@withContext AppResult.Error(outcome.message, isSessionExpired = false)
+            }
+            is SessionRefreshOutcome.InvalidSession -> {
+                sessionStore.clearSession()
+                return@withContext AppResult.Error(outcome.message, isSessionExpired = true)
+            }
         }
-        safeApiCall { block("Bearer ${valid.accessToken}", valid) }
+
+        val firstAttempt = safeApiCall { block("Bearer ${valid.accessToken}", valid) }
+        if (firstAttempt is AppResult.Error && firstAttempt.isSessionExpired) {
+            return@withContext when (val retryOutcome = ensureValidSession(valid, forceRefresh = true)) {
+                is SessionRefreshOutcome.Valid -> {
+                    safeApiCall { block("Bearer ${retryOutcome.session.accessToken}", retryOutcome.session) }
+                }
+                is SessionRefreshOutcome.TransientFailure -> {
+                    AppResult.Error(retryOutcome.message, isSessionExpired = false)
+                }
+                is SessionRefreshOutcome.InvalidSession -> {
+                    sessionStore.clearSession()
+                    AppResult.Error(retryOutcome.message, isSessionExpired = true)
+                }
+            }
+        }
+        firstAttempt
     }
 
-    private suspend fun ensureValidSession(session: AuthSession): AuthSession? {
+    private suspend fun ensureValidSession(
+        session: AuthSession,
+        forceRefresh: Boolean = false
+    ): SessionRefreshOutcome {
         val nowSec = System.currentTimeMillis() / 1000L
-        if (session.expiresAtEpochSec > nowSec + 90L) return session
-        return runCatching {
-            val resp = api.refreshToken(RefreshTokenRequest(session.refreshToken))
-            if (!resp.isSuccessful) return null
-            val body = resp.body() ?: return null
-            val access = body.accessToken ?: return null
-            val refresh = body.refreshToken ?: session.refreshToken
-            val expiresAt = body.expiresAt ?: (nowSec + (body.expiresIn ?: 3600L))
-            val renewed = session.copy(accessToken = access, refreshToken = refresh, expiresAtEpochSec = expiresAt)
-            sessionStore.saveSession(renewed)
-            renewed
-        }.getOrNull()
+        if (!forceRefresh && session.expiresAtEpochSec > nowSec + PROACTIVE_REFRESH_MARGIN_SEC) {
+            return SessionRefreshOutcome.Valid(session)
+        }
+
+        return sessionRefreshMutex.withLock {
+            val latest = sessionStore.readSession() ?: session
+            val currentSec = System.currentTimeMillis() / 1000L
+            val alreadyRotated = latest.accessToken != session.accessToken &&
+                latest.expiresAtEpochSec > currentSec + 60L
+            if (alreadyRotated || (!forceRefresh && latest.expiresAtEpochSec > currentSec + PROACTIVE_REFRESH_MARGIN_SEC)) {
+                return@withLock SessionRefreshOutcome.Valid(latest)
+            }
+
+            try {
+                val resp = api.refreshToken(RefreshTokenRequest(latest.refreshToken))
+                if (resp.isSuccessful) {
+                    val body = resp.body()
+                    val access = body?.accessToken
+                    if (access.isNullOrBlank()) {
+                        return@withLock SessionRefreshOutcome.TransientFailure(
+                            "Resposta de renovação incompleta do servidor. Tentaremos novamente."
+                        )
+                    }
+                    val refresh = body.refreshToken?.takeIf { it.isNotBlank() } ?: latest.refreshToken
+                    val expiresAt = body.expiresAt ?: (currentSec + (body.expiresIn ?: 3600L))
+                    val renewed = latest.copy(
+                        accessToken = access,
+                        refreshToken = refresh,
+                        expiresAtEpochSec = expiresAt
+                    )
+                    sessionStore.saveSession(renewed)
+                    SessionRefreshOutcome.Valid(renewed)
+                } else if (resp.code() in setOf(400, 401, 403)) {
+                    SessionRefreshOutcome.InvalidSession("Sessão expirada ou revogada. Faça login novamente.")
+                } else {
+                    SessionRefreshOutcome.TransientFailure(
+                        "Servidor temporariamente indisponível ao renovar sessão (HTTP ${resp.code()})."
+                    )
+                }
+            } catch (_: SocketTimeoutException) {
+                SessionRefreshOutcome.TransientFailure("Tempo limite ao renovar sessão. Mantendo conta conectada.")
+            } catch (_: UnknownHostException) {
+                SessionRefreshOutcome.TransientFailure("Sem conexão com o servidor para renovar sessão.")
+            } catch (_: IOException) {
+                SessionRefreshOutcome.TransientFailure("Falha momentânea de rede ao renovar sessão.")
+            } catch (e: Exception) {
+                SessionRefreshOutcome.TransientFailure(
+                    "Erro momentâneo ao renovar sessão: ${e.localizedMessage ?: "tente novamente."}"
+                )
+            }
+        }
     }
 
     private suspend fun <T> safeApiCall(block: suspend () -> AppResult<T>): AppResult<T> {
@@ -1015,5 +1283,10 @@ class HelpDeskRepository(
         val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
         sdf.timeZone = TimeZone.getTimeZone("UTC")
         return sdf.format(Date())
+    }
+
+    companion object {
+        private const val PROACTIVE_REFRESH_MARGIN_SEC = 300L
+        private val sessionRefreshMutex = Mutex()
     }
 }

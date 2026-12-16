@@ -10,6 +10,7 @@ import retrofit2.http.Header
 import retrofit2.http.Headers
 import retrofit2.http.PATCH
 import retrofit2.http.POST
+import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
 
@@ -27,6 +28,12 @@ interface SupabaseApiService {
 
     @POST("auth/v1/recover")
     suspend fun recoverPassword(@Body body: RecoverPasswordRequest): Response<ResponseBody>
+
+    @PUT("auth/v1/user")
+    suspend fun updateUserPassword(
+        @Header("Authorization") bearer: String,
+        @Body body: UpdatePasswordRequest
+    ): Response<ResponseBody>
 
     @POST("auth/v1/logout")
     suspend fun signOut(@Header("Authorization") bearer: String): Response<ResponseBody>
@@ -77,6 +84,31 @@ interface SupabaseApiService {
     suspend fun patchDevice(
         @Header("Authorization") bearer: String,
         @Query("id") idFilter: String,
+        @Body patch: Map<String, @JvmSuppressWildcards Any?>
+    ): Response<ResponseBody>
+
+    @PATCH("rest/v1/user_devices")
+    suspend fun patchDeviceByInstallation(
+        @Header("Authorization") bearer: String,
+        @Query("user_id") userIdFilter: String,
+        @Query("installation_uuid") installationUuidFilter: String,
+        @Body patch: Map<String, @JvmSuppressWildcards Any?>
+    ): Response<ResponseBody>
+
+    // --- FCM DEVICE TOKENS ---
+    @Headers("Prefer: resolution=merge-duplicates,return=representation")
+    @POST("rest/v1/device_tokens")
+    suspend fun upsertDeviceToken(
+        @Header("Authorization") bearer: String,
+        @Query("on_conflict") onConflict: String = "user_id,installation_id",
+        @Body body: DeviceTokenUpsertDto
+    ): Response<List<DeviceTokenDto>>
+
+    @PATCH("rest/v1/device_tokens")
+    suspend fun deactivateDeviceToken(
+        @Header("Authorization") bearer: String,
+        @Query("user_id") userIdFilter: String,
+        @Query("installation_id") installationIdFilter: String,
         @Body patch: Map<String, @JvmSuppressWildcards Any>
     ): Response<ResponseBody>
 
@@ -87,6 +119,14 @@ interface SupabaseApiService {
         @Query("select") select: String = "*",
         @Query("order") order: String = "opened_at.desc",
         @Query("limit") limit: Int = 100
+    ): Response<List<TicketDto>>
+
+    @GET("rest/v1/tickets")
+    suspend fun getTicketById(
+        @Header("Authorization") bearer: String,
+        @Query("select") select: String = "*",
+        @Query("id") idFilter: String,
+        @Query("limit") limit: Int = 1
     ): Response<List<TicketDto>>
 
     @Headers("Prefer: return=representation")
@@ -300,6 +340,12 @@ interface SupabaseApiService {
     suspend fun invokeUpdateOwnProfileRpc(
         @Header("Authorization") bearer: String,
         @Body body: UpdateOwnProfileRpcRequest
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/mark_notification_opened")
+    suspend fun invokeMarkNotificationOpenedRpc(
+        @Header("Authorization") bearer: String,
+        @Body body: MarkNotificationOpenedRpcRequest
     ): Response<ResponseBody>
 
     @POST("functions/v1/admin-manage-user")

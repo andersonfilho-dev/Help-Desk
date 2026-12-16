@@ -1,119 +1,100 @@
 package com.example.core.notifications
 
-import android.content.Context
-import android.content.Intent
 import android.util.Log
-import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.ProcessLifecycleOwner
+import com.example.core.network.SupabaseConfig
+import com.example.core.security.DeviceIdentifierProvider
 import com.example.core.security.SecureSessionStore
+import com.example.data.remote.DeviceTokenUpsertDto
 import com.example.data.remote.SupabaseClientFactory
-import com.example.data.repository.HelpDeskRepository
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
+/**
+ * Serviço oficial Firebase Cloud Messaging (FCM) do HELP DESK — 4º DSup.
+ * - Recebe e exibe notificações push em primeiro plano (e data-only em segundo plano).
+ * - Persiste e sincroniza renovações de token FCM em public.device_tokens no Supabase.
+ * - Nunca contém credenciais administrativas do Firebase.
+ */
 class HelpDeskFirebaseMessagingService : FirebaseMessagingService() {
 
-    private val TAG = "HelpDeskFCM"
-    private var notificationJob: Job? = null
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        Log.d(TAG, "Novo token FCM: $token")
-        registerTokenWithSupabase(token)
-    }
+        val cleanToken = token.trim()
+        if (cleanToken.isBlank()) return
 
-    override fun onMessageReceived(message: RemoteMessage) {
-        super.onMessageReceived(message)
-        Log.d(TAG, "Mensagem FCM recebida: ${message.data}")
+        serviceScope.launch {
+            runCatching {
+                val sessionStore = SecureSessionStore(applicationContext)
+                sessionStore.saveFcmToken(cleanToken)
 
-        // Verifica se o app está em primeiro plano
-        val isForeground = ProcessLifecycleOwner.get().lifecycle.currentState == Lifecycle.State.RESUMED
+                if (!SupabaseConfig.isConfigured) return@runCatching
+                val okHttp = SupabaseClientFactory.createOkHttpClient()
+                val api = SupabaseClientFactory.createApiService(okHttp)
+                val deviceProvider = DeviceIdentifierProvider(sessionStore)
+                val repository = com.example.data.repository.HelpDeskRepository(api, sessionStore, deviceProvider)
 
-        if (isForeground) {
-            // App em foreground: deixa o Supabase Realtime lidar ou processa localmente
-            handleForegroundMessage(message)
-        } else {
-            // App em background/killed: exibe notificação do sistema
-            showSystemNotification(message)
-        }
-    }
+                val aliveRes = repository.keepSessionAlive()
+                val session = (aliveRes as? com.example.data.repository.AppResult.Success)?.data
+                    ?: return@runCatching
 
-    private fun handleForegroundMessage(message: RemoteMessage) {
-        // Em foreground, podemos apenas logar ou atualizar UI via broadcast
-        val intent = Intent("com.example.helpdesk.FCM_MESSAGE_RECEIVED")
-        intent.putExtra("message_data", message.data.toString())
-        sendBroadcast(intent)
-    }
-
-    private fun showSystemNotification(message: RemoteMessage) {
-        val title = message.notification?.title ?: message.data["title"] ?: "HELP DESK — 4º DSup"
-        val body = message.notification?.body ?: message.data["body"] ?: "Nova notificação"
-
-        // Dados extras para navegação
-        val ticketId = message.data["ticket_id"]
-        val eventType = message.data["event_type"] ?: "GENERIC"
-
-        val intent = Intent(this, com.example.MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            if (ticketId != null) {
-                putExtra("notification_ticket_id", ticketId)
-                putExtra("notification_event_type", eventType)
-            }
-        }
-
-        val pendingIntent = androidx.core.app.TaskStackBuilder.create(this).run {
-            addNextIntentWithParentStack(intent)
-            getPendingIntent(0, androidx.core.app.TaskStackBuilder.PENDING_INTENT_IMMUTABLE)
-        }
-
-        val channelId = "helpdesk_notifications"
-        val notification = NotificationCompat.Builder(this, channelId)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE) // Não mostra conteúdo na tela bloqueada
-            .build()
-
-        NotificationManagerCompat.from(this).notify(
-            (System.currentTimeMillis() % Int.MAX_VALUE).toInt(),
-            notification
-        )
-    }
-
-    private fun registerTokenWithSupabase(token: String) {
-        notificationJob?.cancel()
-        notificationJob = CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val sessionStore = SecureSessionStore(this@HelpDeskFirebaseMessagingService)
-                val session = sessionStore.readSession()
-                if (session != null) {
-                    val okHttpClient = SupabaseClientFactory.createOkHttpClient()
-                    val apiService = SupabaseClientFactory.createApiService(okHttpClient)
-                    val repository = HelpDeskRepository(apiService, sessionStore, com.example.core.security.DeviceIdentifierProvider(sessionStore))
-                    
-                    // Registra/atualiza o token FCM no dispositivo do usuário
-                    repository.registerFcmToken(session, token)
+                val syncRes = repository.registerFcmDeviceToken(session, cleanToken)
+                if (syncRes is com.example.data.repository.AppResult.Error) {
+                    Log.w(TAG, "Falha ao sincronizar novo token FCM: ${syncRes.message}")
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Erro ao registrar token FCM", e)
+            }.onFailure { err ->
+                Log.w(TAG, "Erro ao processar onNewToken: ${err.message}")
             }
         }
+    }
+
+    override fun onMessageReceived(remoteMessage: RemoteMessage) {
+        super.onMessageReceived(remoteMessage)
+        val data = remoteMessage.data
+        val notif = remoteMessage.notification
+
+        val eventType = data["event_type"]
+            ?: data[LocalNotificationManager.EXTRA_EVENT_TYPE]
+            ?: "TICKET_STATUS_CHANGED"
+        val referenceId = data["reference_id"]
+            ?: data["ticket_id"]
+            ?: data[LocalNotificationManager.EXTRA_REFERENCE_ID]
+        val notificationId = data["notification_id"]
+            ?: data[LocalNotificationManager.EXTRA_NOTIFICATION_ID]
+        val channelId = data["channel_id"]
+        val title = data["title"]?.takeIf { it.isNotBlank() }
+            ?: notif?.title?.takeIf { it.isNotBlank() }
+            ?: "HELP DESK — 4º DSup"
+        val body = data["body"]?.takeIf { it.isNotBlank() }
+            ?: data["message"]?.takeIf { it.isNotBlank() }
+            ?: notif?.body?.takeIf { it.isNotBlank() }
+            ?: "Nova atualização disponível no HELP DESK — 4º DSup."
+
+        val payload = PushNotificationPayload(
+            messageId = remoteMessage.messageId ?: "fcm_${System.currentTimeMillis()}",
+            notificationId = notificationId,
+            eventType = eventType,
+            title = title,
+            message = body,
+            referenceId = referenceId,
+            channelIdOverride = channelId
+        )
+
+        val localManager = LocalNotificationManager(applicationContext)
+        localManager.postPushNotification(payload)
+        PushRefreshBus.notifyPushReceived()
     }
 
     companion object {
-        const val CHANNEL_ID = "helpdesk_notifications"
-        const val FCM_TOKEN_KEY = "fcm_token"
+        private const val TAG = "HelpDeskFCM"
     }
 }

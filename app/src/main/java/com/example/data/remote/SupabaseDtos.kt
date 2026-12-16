@@ -53,6 +53,11 @@ data class RecoverPasswordRequest(
 )
 
 @JsonClass(generateAdapter = true)
+data class UpdatePasswordRequest(
+    val password: String
+)
+
+@JsonClass(generateAdapter = true)
 data class AuthUserDto(
     val id: String,
     val email: String? = null,
@@ -203,6 +208,34 @@ data class UserDeviceDto(
         lastSeenAt = lastSeenAt.orEmpty()
     )
 }
+
+@JsonClass(generateAdapter = true)
+data class DeviceTokenUpsertDto(
+    @Json(name = "user_id") val userId: String,
+    @Json(name = "installation_id") val installationId: String,
+    @Json(name = "fcm_token") val fcmToken: String,
+    @Json(name = "device_model") val deviceModel: String,
+    val manufacturer: String,
+    @Json(name = "android_version") val androidVersion: String,
+    @Json(name = "app_version") val appVersion: String,
+    val active: Boolean = true,
+    @Json(name = "updated_at") val updatedAt: String,
+    @Json(name = "last_seen_at") val lastSeenAt: String
+)
+
+@JsonClass(generateAdapter = true)
+data class DeviceTokenDto(
+    val id: String,
+    @Json(name = "user_id") val userId: String,
+    @Json(name = "installation_id") val installationId: String,
+    @Json(name = "fcm_token") val fcmToken: String,
+    val active: Boolean = true
+)
+
+@JsonClass(generateAdapter = true)
+data class MarkNotificationOpenedRpcRequest(
+    @Json(name = "p_notification_id") val notificationId: String
+)
 
 @JsonClass(generateAdapter = true)
 data class TicketDto(

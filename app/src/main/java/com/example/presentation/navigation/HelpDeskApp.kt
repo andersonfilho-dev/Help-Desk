@@ -10,16 +10,16 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Person
@@ -44,8 +44,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -53,6 +55,10 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.core.designsystem.EmptyStatePanel
+import com.example.core.notifications.NotificationDestination
+import com.example.core.notifications.PendingDeepLinkHolder
+import com.example.domain.policy.RbacPolicy
 import com.example.presentation.AuthGateState
 import com.example.presentation.HelpDeskViewModel
 import com.example.presentation.admin.AdminScreen
@@ -60,12 +66,16 @@ import com.example.presentation.auth.AccountStatusGateScreen
 import com.example.presentation.auth.LoginScreen
 import com.example.presentation.auth.RegistrationScreen
 import com.example.presentation.dashboard.DashboardScreen
+import com.example.presentation.dashboard.UserDashboardScreen
+import com.example.presentation.equipment.MyEquipmentScreen
 import com.example.presentation.inventory.InventoryScreen
 import com.example.presentation.inventory.MaintenanceListScreen
 import com.example.presentation.notifications.NotificationsScreen
 import com.example.presentation.profile.ProfileScreen
 import com.example.presentation.reports.ReportsScreen
+import com.example.presentation.tickets.CreateTicketWizardScreen
 import com.example.presentation.tickets.TicketDetailScreen
+import com.example.presentation.tickets.TicketFilterBucket
 import com.example.presentation.tickets.TicketsListScreen
 import com.example.presentation.update.UpdateModeScreen
 import com.example.ui.theme.HelpDeskTheme
@@ -74,6 +84,8 @@ object Routes {
     const val HOME = "home"
     const val TICKETS = "tickets"
     const val INVENTORY = "inventory"
+    const val MY_EQUIPMENT = "my_equipment"
+    const val CREATE_TICKET = "create_ticket"
     const val NOTIFICATIONS = "notifications"
     const val PROFILE = "profile"
     const val TICKET_DETAIL = "ticket_detail/{ticketId}"
@@ -91,7 +103,14 @@ private data class BottomDestination(
     val unselectedIcon: ImageVector
 )
 
-private val mainDestinations = listOf(
+private val standardUserDestinations = listOf(
+    BottomDestination(Routes.HOME, "Início", Icons.Filled.Home, Icons.Outlined.Home),
+    BottomDestination(Routes.TICKETS, "Chamados", Icons.Filled.ConfirmationNumber, Icons.Outlined.ConfirmationNumber),
+    BottomDestination(Routes.NOTIFICATIONS, "Notificações", Icons.Filled.Notifications, Icons.Outlined.Notifications),
+    BottomDestination(Routes.PROFILE, "Perfil", Icons.Filled.Person, Icons.Outlined.Person)
+)
+
+private val staffDestinations = listOf(
     BottomDestination(Routes.HOME, "Início", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
     BottomDestination(Routes.TICKETS, "Chamados", Icons.Filled.ConfirmationNumber, Icons.Outlined.ConfirmationNumber),
     BottomDestination(Routes.INVENTORY, "Inventário", Icons.Filled.Inventory2, Icons.Outlined.Inventory2),
@@ -158,9 +177,16 @@ fun HelpDeskApp(viewModel: HelpDeskViewModel = viewModel()) {
                     LoginScreen(
                         isLoading = uiState.isLoading,
                         isOnline = uiState.isOnline,
+                        rememberUser = uiState.rememberUser,
+                        rememberedEmail = uiState.rememberedEmail,
                         errorMessage = uiState.errorMessage,
                         infoMessage = uiState.infoMessage,
-                        onSignIn = viewModel::signIn,
+                        onRememberUserChange = { enabled ->
+                            viewModel.setRememberUser(enabled, showFeedback = false)
+                        },
+                        onSignIn = { email, password, remember ->
+                            viewModel.signIn(email, password, remember)
+                        },
                         onRecoverPassword = viewModel::recoverPassword,
                         onNavigateToRegister = {
                             viewModel.clearMessages()
@@ -194,11 +220,18 @@ private fun AuthenticatedShell(
     viewModel: HelpDeskViewModel,
     uiState: com.example.presentation.HelpDeskUiState
 ) {
+    val profile = uiState.currentProfile
+    val isStandardUser = RbacPolicy.isStandardUser(profile)
+    val destinations = remember(isStandardUser) {
+        if (isStandardUser) standardUserDestinations else staffDestinations
+    }
+
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val showMainChrome = currentRoute in mainDestinations.map { it.route }
+    val showMainChrome = currentRoute in destinations.map { it.route }
     val snackbarHostState = remember { SnackbarHostState() }
+    var pendingTicketFilter by remember { mutableStateOf<TicketFilterBucket?>(null) }
 
     val context = LocalContext.current
     val notifPermissionLauncher = rememberLauncherForActivityResult(
@@ -229,11 +262,46 @@ private fun AuthenticatedShell(
         viewModel.clearMessages()
     }
 
+    val pendingDeepLink by PendingDeepLinkHolder.pending.collectAsStateWithLifecycle()
+
     fun navigateTopLevel(route: String) {
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) { saveState = true }
             launchSingleTop = true
             restoreState = true
+        }
+    }
+
+    LaunchedEffect(pendingDeepLink, profile?.id, profile?.role) {
+        val link = pendingDeepLink ?: return@LaunchedEffect
+        val currentProfile = profile ?: return@LaunchedEffect
+        if (!RbacPolicy.isOperational(currentProfile)) return@LaunchedEffect
+
+        PendingDeepLinkHolder.consume()
+        link.notificationId?.let { notifId ->
+            viewModel.markNotificationRead(notifId)
+        }
+
+        when (val dest = link.destination) {
+            is NotificationDestination.TicketDetail -> {
+                navController.navigate(Routes.ticketDetail(dest.ticketId)) {
+                    launchSingleTop = true
+                }
+            }
+            NotificationDestination.AdminPanel -> {
+                if (RbacPolicy.canAccessAdminPanel(currentProfile)) {
+                    navController.navigate(Routes.ADMIN) { launchSingleTop = true }
+                } else {
+                    navigateTopLevel(Routes.NOTIFICATIONS)
+                }
+            }
+            NotificationDestination.AppUpdate -> {
+                viewModel.enterUpdateMode()
+            }
+            NotificationDestination.NotificationsCenter -> {
+                navigateTopLevel(Routes.NOTIFICATIONS)
+            }
+            NotificationDestination.None -> Unit
         }
     }
 
@@ -245,7 +313,7 @@ private fun AuthenticatedShell(
             bottomBar = {
                 if (showMainChrome && !useRail) {
                     NavigationBar {
-                        mainDestinations.forEach { dest ->
+                        destinations.forEach { dest ->
                             val selected = currentRoute == dest.route
                             NavigationBarItem(
                                 selected = selected,
@@ -272,7 +340,7 @@ private fun AuthenticatedShell(
             ) {
                 if (showMainChrome && useRail) {
                     NavigationRail {
-                        mainDestinations.forEach { dest ->
+                        destinations.forEach { dest ->
                             val selected = currentRoute == dest.route
                             NavigationRailItem(
                                 selected = selected,
@@ -296,32 +364,87 @@ private fun AuthenticatedShell(
                     modifier = Modifier.weight(1f)
                 ) {
                     composable(Routes.HOME) {
-                        DashboardScreen(
-                            uiState = uiState,
-                            onRefresh = { viewModel.refreshOperationalData(silent = false) },
-                            onOpenTicket = { navController.navigate(Routes.ticketDetail(it)) },
-                            onOpenAdmin = { navController.navigate(Routes.ADMIN) },
-                            onOpenReports = { navController.navigate(Routes.REPORTS) },
-                            onOpenMaintenance = { navController.navigate(Routes.MAINTENANCE) },
-                            onEnterUpdateMode = viewModel::enterUpdateMode
-                        )
+                        if (isStandardUser) {
+                            UserDashboardScreen(
+                                uiState = uiState,
+                                onRefresh = { viewModel.refreshOperationalData(silent = false) },
+                                onOpenNewTicket = { navController.navigate(Routes.CREATE_TICKET) },
+                                onOpenTicketsWithFilter = { bucket ->
+                                    pendingTicketFilter = bucket
+                                    navigateTopLevel(Routes.TICKETS)
+                                },
+                                onOpenTicketDetail = { navController.navigate(Routes.ticketDetail(it)) },
+                                onOpenMyEquipment = { navController.navigate(Routes.MY_EQUIPMENT) },
+                                onOpenProfile = { navigateTopLevel(Routes.PROFILE) },
+                                onEnterUpdateMode = viewModel::enterUpdateMode
+                            )
+                        } else {
+                            DashboardScreen(
+                                uiState = uiState,
+                                onRefresh = { viewModel.refreshOperationalData(silent = false) },
+                                onOpenTicket = { navController.navigate(Routes.ticketDetail(it)) },
+                                onOpenAdmin = { navController.navigate(Routes.ADMIN) },
+                                onOpenReports = { navController.navigate(Routes.REPORTS) },
+                                onOpenMaintenance = { navController.navigate(Routes.MAINTENANCE) },
+                                onEnterUpdateMode = viewModel::enterUpdateMode
+                            )
+                        }
                     }
                     composable(Routes.TICKETS) {
                         TicketsListScreen(
                             uiState = uiState,
+                            initialFilterBucket = pendingTicketFilter,
+                            onConsumeInitialFilter = { pendingTicketFilter = null },
                             onSelectTicket = { navController.navigate(Routes.ticketDetail(it)) },
-                            onCreateTicket = { title, desc, category, priority, location, asset, attachments, onSuccess ->
-                                viewModel.createTicket(title, desc, category, priority, location, asset, attachments, onSuccess)
-                            }
+                            onOpenCreateWizard = { navController.navigate(Routes.CREATE_TICKET) }
+                        )
+                    }
+                    composable(Routes.CREATE_TICKET) {
+                        CreateTicketWizardScreen(
+                            uiState = uiState,
+                            onSubmitTicket = { title, desc, cat, prio, sec, loc, asset, uris, proto, onCreated ->
+                                viewModel.createTicket(
+                                    title = title,
+                                    description = desc,
+                                    category = cat,
+                                    priority = prio,
+                                    sector = sec,
+                                    location = loc,
+                                    asset = asset,
+                                    attachmentUris = uris,
+                                    clientProtocol = proto,
+                                    onSuccess = onCreated
+                                )
+                            },
+                            onOpenCreatedTicket = { ticketId ->
+                                navController.popBackStack()
+                                navController.navigate(Routes.ticketDetail(ticketId))
+                            },
+                            onClose = { navController.popBackStack() }
+                        )
+                    }
+                    composable(Routes.MY_EQUIPMENT) {
+                        MyEquipmentScreen(
+                            uiState = uiState,
+                            onOpenTicket = { navController.navigate(Routes.ticketDetail(it)) },
+                            onBack = { navController.popBackStack() }
                         )
                     }
                     composable(Routes.INVENTORY) {
-                        InventoryScreen(
-                            uiState = uiState,
-                            onCreateAsset = viewModel::createAsset,
-                            onUpdateAssetStatus = viewModel::updateAssetStatus,
-                            onCreateMaintenance = viewModel::createMaintenanceRecord
-                        )
+                        if (isStandardUser) {
+                            MyEquipmentScreen(
+                                uiState = uiState,
+                                onOpenTicket = { navController.navigate(Routes.ticketDetail(it)) },
+                                onBack = { navigateTopLevel(Routes.HOME) }
+                            )
+                        } else {
+                            InventoryScreen(
+                                uiState = uiState,
+                                onCreateAsset = viewModel::createAsset,
+                                onUpdateAssetStatus = viewModel::updateAssetStatus,
+                                onCreateMaintenance = viewModel::createMaintenanceRecord
+                            )
+                        }
                     }
                     composable(Routes.NOTIFICATIONS) {
                         NotificationsScreen(
@@ -331,7 +454,11 @@ private fun AuthenticatedShell(
                             onClearRead = viewModel::clearReadNotifications,
                             onRefresh = { viewModel.refreshOperationalData(silent = false) },
                             onOpenTicket = { navController.navigate(Routes.ticketDetail(it)) },
-                            onOpenAdmin = { navController.navigate(Routes.ADMIN) },
+                            onOpenAdmin = {
+                                if (RbacPolicy.canAccessAdminPanel(profile)) {
+                                    navController.navigate(Routes.ADMIN)
+                                }
+                            },
                             onOpenUpdateMode = viewModel::enterUpdateMode,
                             onSendAdminNotification = viewModel::sendAdminNotification
                         )
@@ -340,11 +467,16 @@ private fun AuthenticatedShell(
                         ProfileScreen(
                             uiState = uiState,
                             onToggleDarkTheme = viewModel::toggleDarkTheme,
+                            onToggleRememberUser = { enabled ->
+                                viewModel.setRememberUser(enabled, showFeedback = true)
+                            },
+                            onOpenMyEquipment = { navController.navigate(Routes.MY_EQUIPMENT) },
                             onOpenAdmin = { navController.navigate(Routes.ADMIN) },
                             onOpenReports = { navController.navigate(Routes.REPORTS) },
                             onEnterUpdateMode = viewModel::enterUpdateMode,
                             onCheckAppUpdate = { viewModel.checkForAppUpdate(userInitiated = true) },
                             onUpdateProfile = viewModel::updateOwnProfile,
+                            onChangePassword = viewModel::changePassword,
                             onRevokeDevice = viewModel::revokeOwnDevice,
                             onLogout = viewModel::signOut
                         )
@@ -364,31 +496,58 @@ private fun AuthenticatedShell(
                         )
                     }
                     composable(Routes.ADMIN) {
-                        AdminScreen(
-                            uiState = uiState,
-                            onAdminAction = viewModel::executeAdminAction,
-                            onUpdateRank = viewModel::updateUserRank,
-                            onAddSector = viewModel::addSector,
-                            onToggleSector = viewModel::toggleSector,
-                            onDeleteSector = viewModel::deleteSector,
-                            onToggleRankActive = viewModel::toggleRankActive,
-                            onPublishAppRelease = viewModel::publishAppRelease,
-                            onBack = { navController.popBackStack() }
-                        )
+                        if (RbacPolicy.canAccessAdminPanel(profile)) {
+                            AdminScreen(
+                                uiState = uiState,
+                                onAdminAction = viewModel::executeAdminAction,
+                                onUpdateRank = viewModel::updateUserRank,
+                                onAddSector = viewModel::addSector,
+                                onToggleSector = viewModel::toggleSector,
+                                onDeleteSector = viewModel::deleteSector,
+                                onToggleRankActive = viewModel::toggleRankActive,
+                                onPublishAppRelease = viewModel::publishAppRelease,
+                                onBack = { navController.popBackStack() }
+                            )
+                        } else {
+                            EmptyStatePanel(
+                                title = "Acesso restrito",
+                                subtitle = "Este módulo está disponível apenas para administradores autorizados.",
+                                actionLabel = "Voltar",
+                                onAction = { navController.popBackStack() }
+                            )
+                        }
                     }
                     composable(Routes.REPORTS) {
-                        ReportsScreen(
-                            uiState = uiState,
-                            onExportCsv = viewModel::exportCsvReport,
-                            onExportPdf = viewModel::exportPdfReport,
-                            onBack = { navController.popBackStack() }
-                        )
+                        if (RbacPolicy.canViewReports(profile)) {
+                            ReportsScreen(
+                                uiState = uiState,
+                                onExportCsv = viewModel::exportCsvReport,
+                                onExportPdf = viewModel::exportPdfReport,
+                                onBack = { navController.popBackStack() }
+                            )
+                        } else {
+                            EmptyStatePanel(
+                                title = "Acesso restrito",
+                                subtitle = "Relatórios gerenciais são exclusivos da equipe técnica e administrativa.",
+                                actionLabel = "Voltar",
+                                onAction = { navController.popBackStack() }
+                            )
+                        }
                     }
                     composable(Routes.MAINTENANCE) {
-                        MaintenanceListScreen(
-                            uiState = uiState,
-                            onBack = { navController.popBackStack() }
-                        )
+                        if (RbacPolicy.canRegisterMaintenance(profile)) {
+                            MaintenanceListScreen(
+                                uiState = uiState,
+                                onBack = { navController.popBackStack() }
+                            )
+                        } else {
+                            EmptyStatePanel(
+                                title = "Acesso restrito",
+                                subtitle = "O controle de manutenções é exclusivo da equipe STI.",
+                                actionLabel = "Voltar",
+                                onAction = { navController.popBackStack() }
+                            )
+                        }
                     }
                 }
             }

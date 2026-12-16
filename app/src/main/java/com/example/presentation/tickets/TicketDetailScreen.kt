@@ -6,7 +6,6 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,24 +20,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Engineering
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.HelpOutline
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -64,34 +60,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.designsystem.EmptyStatePanel
 import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.ticketPriorityColor
 import com.example.core.designsystem.ticketStatusColor
 import com.example.domain.model.Ticket
-import com.example.domain.model.TicketHistoryEntry
 import com.example.domain.model.TicketStatus
 import com.example.domain.model.UserRole
 import com.example.domain.policy.RbacPolicy
 import com.example.presentation.HelpDeskUiState
-import com.example.ui.theme.BrassGold
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.StatusCritical
-import com.example.ui.theme.StatusInProgress
-import com.example.ui.theme.StatusOpen
-import com.example.ui.theme.StatusResolved
 import com.example.ui.theme.StatusWaiting
-import com.example.ui.theme.TechnicalCyan
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -107,7 +93,9 @@ fun TicketDetailScreen(
     onBack: () -> Unit
 ) {
     val profile = uiState.currentProfile ?: return
-    val ticket = uiState.tickets.firstOrNull { it.id == ticketId }
+    val candidateTicket = uiState.tickets.firstOrNull { it.id == ticketId }
+        ?: uiState.selectedTicket?.takeIf { it.id == ticketId }
+    val ticket = candidateTicket?.takeIf { RbacPolicy.canViewTicket(profile, it) }
 
     LaunchedEffect(ticketId) {
         onLoadDetails(ticketId)
@@ -126,11 +114,22 @@ fun TicketDetailScreen(
                 )
             }
         ) { p ->
-            EmptyStatePanel(
-                title = "Chamado não localizado",
-                subtitle = "Este chamado pode ter sido removido ou não está disponível para o seu perfil.",
-                modifier = Modifier.padding(p)
-            )
+            if (uiState.isLoadingTicketDetail) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(p),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator()
+                }
+            } else {
+                EmptyStatePanel(
+                    title = "Chamado não localizado",
+                    subtitle = "Este chamado pode ter sido removido ou não está disponível para o seu perfil.",
+                    modifier = Modifier.padding(p)
+                )
+            }
         }
         return
     }
@@ -147,6 +146,14 @@ fun TicketDetailScreen(
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onUploadAttachment(ticket.id, uri)
+        }
+    }
+
+    val pdfPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             onUploadAttachment(ticket.id, uri)
@@ -217,6 +224,7 @@ fun TicketDetailScreen(
                         ) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("Solicitante: ${ticket.requesterName} (${ticket.sector})", style = MaterialTheme.typography.bodySmall)
+                                Text("Localização: ${ticket.location}", style = MaterialTheme.typography.bodySmall)
                                 Text("Técnico: ${ticket.assignedTechnicianName ?: "Não atribuído"}", style = MaterialTheme.typography.bodySmall)
                                 if (!ticket.assetLabel.isNullOrBlank()) {
                                     Text("Equipamento: ${ticket.assetLabel}", style = MaterialTheme.typography.bodySmall)
@@ -233,20 +241,18 @@ fun TicketDetailScreen(
                                 }
                             }
                         }
+                    }
                 }
             }
-        }
 
-        // Visual Timeline
-        item {
-            TicketTimelineCard(
-                ticket = ticket,
-                history = uiState.selectedTicketHistory,
-                currentStatus = ticket.status
-            )
-        }
+            item {
+                TicketTimelineCard(
+                    ticket = ticket,
+                    history = uiState.selectedTicketHistory
+                )
+            }
 
-        if (RbacPolicy.canAttendTickets(profile)) {
+            if (RbacPolicy.canAttendTickets(profile)) {
                 item {
                     Card(
                         shape = RoundedCornerShape(18.dp),
@@ -350,23 +356,35 @@ fun TicketDetailScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             if (RbacPolicy.canCommentOnTicket(profile)) {
-                                OutlinedButton(
-                                    onClick = {
-                                        photoPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("attach_image_button")
-                                ) {
-                                    Icon(Icons.Filled.AttachFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Anexar Imagem")
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            photoPicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.testTag("attach_image_button")
+                                    ) {
+                                        Icon(Icons.Filled.AttachFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Imagem")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.testTag("attach_pdf_button")
+                                    ) {
+                                        Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("PDF")
+                                    }
                                 }
                             }
                         }
                         if (uiState.selectedTicketAttachments.isEmpty()) {
                             Text(
-                                text = "Nenhum anexo vinculado. Limite 10 MB (JPG, PNG, WEBP).",
+                                text = "Nenhum anexo vinculado. Limite 10 MB (JPG, PNG, WEBP ou PDF).",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -518,205 +536,3 @@ fun TicketDetailScreen(
         )
     }
 }
-
-@Composable
-fun TicketTimelineCard(
-    ticket: Ticket,
-    history: List<TicketHistoryEntry>,
-    currentStatus: TicketStatus
-) {
-    val timelineSteps = buildList {
-        add(TimelineStep(
-            status = TicketStatus.ABERTO,
-            label = "Chamado recebido",
-            description = "Solicitação registrada no sistema",
-            icon = Icons.Filled.HelpOutline,
-            completedAt = ticket.openedAt
-        ))
-        add(TimelineStep(
-            status = TicketStatus.AGUARDANDO_ATENDIMENTO,
-            label = "Aguardando atendimento",
-            description = "Na fila da equipe STI",
-            icon = Icons.Filled.PlayArrow,
-            completedAt = history.firstOrNull { it.newValue == TicketStatus.AGUARDANDO_ATENDIMENTO.label }?.createdAt
-        ))
-        add(TimelineStep(
-            status = TicketStatus.EM_ANDAMENTO,
-            label = "Em atendimento",
-            description = "Técnico trabalhando na solução",
-            icon = Icons.Filled.Engineering,
-            completedAt = history.firstOrNull { it.newValue == TicketStatus.EM_ANDAMENTO.label }?.createdAt
-        ))
-        add(TimelineStep(
-            status = TicketStatus.AGUARDANDO_USUARIO,
-            label = "Aguardando usuário",
-            description = "Precisa de informação do solicitante",
-            icon = Icons.Filled.Person,
-            completedAt = history.firstOrNull { it.newValue == TicketStatus.AGUARDANDO_USUARIO.label }?.createdAt
-        ))
-        add(TimelineStep(
-            status = TicketStatus.RESOLVIDO,
-            label = "Resolvido",
-            description = "Problema solucionado",
-            icon = Icons.Filled.Check,
-            completedAt = history.firstOrNull { it.newValue == TicketStatus.RESOLVIDO.label }?.createdAt ?: ticket.closedAt
-        ))
-        add(TimelineStep(
-            status = TicketStatus.ENCERRADO,
-            label = "Encerrado",
-            description = "Chamado finalizado",
-            icon = Icons.Filled.CheckCircle,
-            completedAt = history.firstOrNull { it.newValue == TicketStatus.ENCERRADO.label }?.createdAt
-        ))
-    }
-
-    val statusOrder = TicketStatus.entries.associateWith { it.ordinal }
-    val currentOrder = statusOrder[currentStatus] ?: 0
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text("Acompanhamento do Chamado", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                timelineSteps.forEachIndexed { index, step ->
-                    val isCompleted = statusOrder[step.status]!! <= currentOrder && step.completedAt != null
-                    val isCurrent = statusOrder[step.status]!! == currentOrder && !currentStatus.isClosedOrDone
-                    val isFuture = statusOrder[step.status]!! > currentOrder
-
-                    val stepColor = when {
-                        isCompleted -> BrassGold
-                        isCurrent -> StatusInProgress
-                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                    }
-
-                    val bgColor = when {
-                        isCompleted -> BrassGold.copy(alpha = 0.1f)
-                        isCurrent -> StatusInProgress.copy(alpha = 0.1f)
-                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        // Timeline line and dot
-                        Column(
-                            modifier = Modifier.padding(top = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Box(
-                                modifier = Modifier.size(24.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                // Vertical line
-                                if (index < timelineSteps.lastIndex) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(2.dp)
-                                            .height(48.dp)
-                                            .padding(top = 12.dp),
-                                        contentAlignment = Alignment.TopCenter
-                                    ) {
-                                        Canvas(modifier = Modifier.fillMaxSize()) {
-                                            val path = Path().apply {
-                                                moveTo(size.width / 2, 0f)
-                                                lineTo(size.width / 2, size.height)
-                                            }
-                                            drawPath(
-                                                path,
-                                                color = if (isCompleted) BrassGold.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
-                                                style = Stroke(width = 2.dp.toPx(), cap = Stroke.Cap.Round)
-                                            )
-                                        }
-                                    }
-                                }
-                                // Status dot
-                                Box(
-                                    modifier = Modifier.size(24.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(if (isCompleted || isCurrent) 16.dp else 12.dp)
-                                            .clip(CircleShape)
-                                            .background(stepColor)
-                                    ) {
-                                        if (isCompleted) {
-                                            Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Step content
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(top = 4.dp, bottom = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        modifier = Modifier.size(32.dp).background(bgColor).clip(CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = step.icon,
-                                            contentDescription = null,
-                                            tint = stepColor,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    Column {
-                                        Text(
-                                            text = step.label,
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium),
-                                            color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                        )
-                                        if (isCurrent && !currentStatus.isClosedOrDone) {
-                                            StatusPill(text = "ETAPA ATUAL", color = StatusInProgress)
-                                        }
-                                    }
-                                }
-                                if (step.completedAt != null) {
-                                    Text(
-                                        text = step.completedAt!.take(16).replace("T", " "),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Text(
-                                text = step.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private data class TimelineStep(
-    val status: TicketStatus,
-    val label: String,
-    val description: String,
-    val icon: androidx.compose.ui.graphics.vector.ImageVector,
-    val completedAt: String?
-)

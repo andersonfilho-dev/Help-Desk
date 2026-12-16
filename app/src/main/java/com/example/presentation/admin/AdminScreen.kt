@@ -204,7 +204,8 @@ fun AdminScreen(
                             AdminUserCard(
                                 user = user,
                                 deviceCount = userDevices.count { !it.isRevoked },
-                                isSelf = user.id == actor!!.id,
+                                canManage = RbacPolicy.canManageUser(actor, user),
+                                canManageRank = RbacPolicy.canManageUserRank(actor, user),
                                 canDelete = RbacPolicy.canDeleteUser(actor, user),
                                 onApprove = { onAdminAction("APPROVE", user.id, null, null, null) },
                                 onReject = { onAdminAction("REJECT", user.id, null, null, "Rejeitado pela STI") },
@@ -318,7 +319,7 @@ fun AdminScreen(
                                     Text("${dev.manufacturer} ${dev.model}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                     Text("Android ${dev.androidVersion} (API ${dev.apiLevel}) • v${dev.appVersion}", style = MaterialTheme.typography.bodySmall)
                                     Text(dev.installationUuid, style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono))
-                                    if (!dev.isRevoked) {
+                                    if (!dev.isRevoked && (target.id == actor!!.id || RbacPolicy.canManageUser(actor, target))) {
                                         TextButton(
                                             onClick = {
                                                 onAdminAction("REVOKE_DEVICE", target.id, null, dev.id, null)
@@ -326,7 +327,7 @@ fun AdminScreen(
                                         ) {
                                             Text("Revogar Dispositivo", color = StatusCritical)
                                         }
-                                    } else {
+                                    } else if (dev.isRevoked) {
                                         StatusPill("Revogado", StatusCritical)
                                     }
                                 }
@@ -434,7 +435,8 @@ fun AdminScreen(
 private fun AdminUserCard(
     user: UserProfile,
     deviceCount: Int,
-    isSelf: Boolean,
+    canManage: Boolean,
+    canManageRank: Boolean,
     canDelete: Boolean,
     onApprove: () -> Unit,
     onReject: () -> Unit,
@@ -487,13 +489,15 @@ private fun AdminUserCard(
                     Icon(Icons.Filled.Devices, contentDescription = null, modifier = Modifier.size(16.dp))
                     Text(" $deviceCount disp.")
                 }
-                TextButton(onClick = onChangeRank) {
-                    Icon(Icons.Filled.MilitaryTech, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Text(" Patente")
+                if (canManageRank) {
+                    TextButton(onClick = onChangeRank) {
+                        Icon(Icons.Filled.MilitaryTech, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Text(" Patente")
+                    }
                 }
             }
 
-            if (!isSelf) {
+            if (canManage) {
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)

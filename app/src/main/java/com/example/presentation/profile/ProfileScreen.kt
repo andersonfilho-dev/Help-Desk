@@ -1,5 +1,9 @@
 package com.example.presentation.profile
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -25,16 +29,22 @@ import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MilitaryTech
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,6 +70,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -85,15 +96,19 @@ import com.example.ui.theme.TechnicalCyan
 fun ProfileScreen(
     uiState: HelpDeskUiState,
     onToggleDarkTheme: (Boolean) -> Unit,
+    onToggleRememberUser: (Boolean) -> Unit = {},
+    onOpenMyEquipment: () -> Unit,
     onOpenAdmin: () -> Unit,
     onOpenReports: () -> Unit,
     onEnterUpdateMode: () -> Unit,
     onCheckAppUpdate: () -> Unit,
     onUpdateProfile: (fullName: String, warName: String, sector: String, onSuccess: () -> Unit) -> Unit,
+    onChangePassword: (newPassword: String, onSuccess: () -> Unit) -> Unit,
     onRevokeDevice: (String) -> Unit,
     onLogout: () -> Unit
 ) {
     val profile = uiState.currentProfile ?: return
+    val context = LocalContext.current
     val ownDevices = remember(uiState.userDevices, profile.id) {
         uiState.userDevices.filter { it.userId == profile.id }
     }
@@ -107,11 +122,15 @@ fun ProfileScreen(
 
     var deviceToRevoke by remember { mutableStateOf<UserDevice?>(null) }
     var showEditSheet by remember { mutableStateOf(false) }
+    var showChangePasswordDialog by remember { mutableStateOf(false) }
+    var showTermsDialog by remember { mutableStateOf(false) }
+    var showPrivacyDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("profile_list"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -223,6 +242,99 @@ fun ProfileScreen(
             }
         }
 
+        // My Equipment & Security / Preferences Card
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Conta, Equipamentos e Segurança", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+
+                    OutlinedButton(
+                        onClick = onOpenMyEquipment,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("profile_my_equipment_button")
+                    ) {
+                        Icon(Icons.Filled.Computer, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Meus Equipamentos")
+                    }
+
+                    OutlinedButton(
+                        onClick = { showChangePasswordDialog = true },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("profile_change_password_button")
+                    ) {
+                        Icon(Icons.Filled.Lock, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Alterar senha")
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                }
+                            } else {
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                    data = Uri.fromParts("package", context.packageName, null)
+                                }
+                            }
+                            runCatching { context.startActivity(intent) }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("profile_notifications_settings_button")
+                    ) {
+                        Icon(Icons.Filled.NotificationsActive, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Preferências de notificações")
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { showTermsDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("profile_terms_button")
+                        ) {
+                            Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Termos", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { showPrivacyDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("profile_privacy_button")
+                        ) {
+                            Icon(Icons.Filled.Policy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Privacidade", maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+
         // Authorized Module Shortcuts
         if (RbacPolicy.canAccessAdminPanel(profile) || RbacPolicy.canViewReports(profile)) {
             item {
@@ -262,6 +374,69 @@ fun ProfileScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Remember user / persistent session preference
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(
+                    1.dp,
+                    if (uiState.rememberUser) StatusResolved.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.VerifiedUser,
+                            contentDescription = null,
+                            tint = if (uiState.rememberUser) StatusResolved else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Lembrar usuário",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                StatusPill(
+                                    text = if (uiState.rememberUser) "Ativo" else "Desativado",
+                                    color = if (uiState.rememberUser) StatusResolved else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = if (uiState.rememberUser) {
+                                    "Mantém sua conta conectada e renova a sessão automaticamente neste aparelho."
+                                } else {
+                                    "Sessão temporária — ao fechar o aplicativo será necessário entrar novamente."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = uiState.rememberUser,
+                        onCheckedChange = onToggleRememberUser,
+                        modifier = Modifier.testTag("profile_remember_user_switch")
+                    )
                 }
             }
         }
@@ -492,6 +667,34 @@ fun ProfileScreen(
                     showEditSheet = false
                 }
             }
+        )
+    }
+
+    if (showChangePasswordDialog) {
+        ChangePasswordDialog(
+            isLoading = uiState.isLoading,
+            onDismiss = { showChangePasswordDialog = false },
+            onSubmit = { newPassword ->
+                onChangePassword(newPassword) {
+                    showChangePasswordDialog = false
+                }
+            }
+        )
+    }
+
+    if (showTermsDialog) {
+        InstitutionalPolicyDialog(
+            title = "Termos de Uso",
+            content = InstitutionalLegalTexts.TERMS_OF_USE,
+            onDismiss = { showTermsDialog = false }
+        )
+    }
+
+    if (showPrivacyDialog) {
+        InstitutionalPolicyDialog(
+            title = "Política de Privacidade",
+            content = InstitutionalLegalTexts.PRIVACY_POLICY,
+            onDismiss = { showPrivacyDialog = false }
         )
     }
 

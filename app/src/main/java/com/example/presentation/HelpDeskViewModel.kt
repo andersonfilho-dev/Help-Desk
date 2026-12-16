@@ -11,8 +11,10 @@ import com.example.core.network.NetworkMonitor
 import com.example.core.network.RealtimeStatus
 import com.example.core.network.SupabaseConfig
 import com.example.core.network.SupabaseRealtimeClient
+import com.example.core.notifications.FcmTokenManager
 import com.example.core.notifications.HelpDeskSyncWorker
 import com.example.core.notifications.LocalNotificationManager
+import com.example.core.notifications.PushRefreshBus
 import com.example.core.security.DeviceIdentifierProvider
 import com.example.core.security.SecureSessionStore
 import com.example.core.update.AppUpdateManager
@@ -51,7 +53,6 @@ import com.example.domain.model.UserDevice
 import com.example.domain.model.UserProfile
 import com.example.domain.model.UserRole
 import com.example.domain.policy.RbacPolicy
-import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -80,7 +81,11 @@ data class HelpDeskUiState(
     val isOnline: Boolean = true,
     val realtimeStatus: RealtimeStatus = RealtimeStatus.DISCONNECTED,
     val darkTheme: Boolean = true,
+    val rememberUser: Boolean = true,
+    val rememberedEmail: String = "",
     val tickets: List<Ticket> = emptyList(),
+    val selectedTicket: Ticket? = null,
+    val isLoadingTicketDetail: Boolean = false,
     val selectedTicketComments: List<TicketComment> = emptyList(),
     val selectedTicketHistory: List<TicketHistoryEntry> = emptyList(),
     val selectedTicketAttachments: List<TicketAttachment> = emptyList(),
@@ -124,10 +129,12 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
     private val networkMonitor = NetworkMonitor(application)
     private val realtimeClient = SupabaseRealtimeClient(okHttpClient, viewModelScope)
     private val localNotificationManager = LocalNotificationManager(application)
+    private val fcmTokenManager = FcmTokenManager(application, sessionStore)
     private val appUpdateManager = AppUpdateManager(application, downloadOkHttpClient)
     private val reportExporter = ReportExporter(application)
     private var notificationPollingJob: Job? = null
     private var updateDownloadJob: Job? = null
+    private var isSubmittingTicket: Boolean = false
 
     private val _uiState = MutableStateFlow(HelpDeskUiState())
     val uiState: StateFlow<HelpDeskUiState> = _uiState.asStateFlow()
@@ -143,8 +150,25 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
             }
         }
         viewModelScope.launch {
+            sessionStore.rememberUserFlow.collect { remember ->
+                _uiState.update { it.copy(rememberUser = remember) }
+            }
+        }
+        viewModelScope.launch {
+            sessionStore.rememberedEmailFlow.collect { email ->
+                _uiState.update { it.copy(rememberedEmail = email) }
+            }
+        }
+        viewModelScope.launch {
+            var wasOffline = false
             networkMonitor.isOnline.collect { online ->
                 _uiState.update { it.copy(isOnline = online) }
+                if (online && wasOffline && _uiState.value.authState is AuthGateState.Authenticated) {
+                    keepSessionAliveAndSyncRealtime()
+                    refreshOperationalData(silent = true)
+                    syncFcmTokenForCurrentSession()
+                }
+                wasOffline = !online
             }
         }
         viewModelScope.launch {
@@ -161,6 +185,15 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                 }
                 if (_uiState.value.authState is AuthGateState.Authenticated) {
                     refreshOperationalData(silent = true)
+                }
+            }
+        }
+        viewModelScope.launch {
+            PushRefreshBus.events.collect {
+                when (_uiState.value.authState) {
+                    is AuthGateState.Authenticated -> refreshOperationalData(silent = true)
+                    is AuthGateState.RestrictedAccount -> refreshAccountStatus()
+                    else -> Unit
                 }
             }
         }
@@ -183,6 +216,29 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
 
     fun toggleDarkTheme(enabled: Boolean) {
         viewModelScope.launch { sessionStore.setDarkTheme(enabled) }
+    }
+
+    fun setRememberUser(enabled: Boolean, showFeedback: Boolean = false) {
+        _uiState.update { it.copy(rememberUser = enabled) }
+        viewModelScope.launch {
+            repository.setRememberUser(enabled)
+            if (enabled && _uiState.value.authState is AuthGateState.Authenticated) {
+                runCatching { HelpDeskSyncWorker.schedule(getApplication()) }
+            } else if (!enabled) {
+                runCatching { HelpDeskSyncWorker.cancel(getApplication()) }
+            }
+            if (showFeedback) {
+                _uiState.update {
+                    it.copy(
+                        infoMessage = if (enabled) {
+                            "Lembrar usuário ativado. Sua conta permanecerá conectada automaticamente neste aparelho."
+                        } else {
+                            "Lembrar usuário desativado. Ao fechar o aplicativo, será necessário entrar novamente."
+                        }
+                    )
+                }
+            }
+        }
     }
 
     fun bootstrapSession() {
@@ -246,10 +302,10 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun signIn(email: String, password: String) {
+    fun signIn(email: String, password: String, rememberUser: Boolean = _uiState.value.rememberUser) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
-            when (val result = repository.signIn(email, password)) {
+            _uiState.update { it.copy(isLoading = true, rememberUser = rememberUser, errorMessage = null, infoMessage = null) }
+            when (val result = repository.signIn(email, password, rememberUser)) {
                 is AppResult.Success -> {
                     _uiState.update { it.copy(isLoading = false) }
                     onSessionAuthenticated(result.data.first, result.data.second)
@@ -317,6 +373,7 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
             notificationPollingJob = null
             realtimeClient.disconnect()
             localNotificationManager.resetSession()
+            runCatching { HelpDeskSyncWorker.cancel(getApplication()) }
             repository.signOut()
             _uiState.update {
                 HelpDeskUiState(
@@ -324,6 +381,8 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                     deviceMetadata = it.deviceMetadata,
                     isOnline = it.isOnline,
                     darkTheme = it.darkTheme,
+                    rememberUser = it.rememberUser,
+                    rememberedEmail = if (it.rememberUser) it.rememberedEmail else "",
                     sectors = it.sectors,
                     rankCatalog = it.rankCatalog
                 )
@@ -332,14 +391,17 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun onSessionAuthenticated(session: AuthSession, profile: UserProfile) {
+        // Registra token FCM tanto para usuários aprovados quanto pendentes (ex.: aviso de aprovação de cadastro)
+        syncFcmTokenForSession(session)
+
         if (profile.status == AccountStatus.APROVADO) {
             _uiState.update { it.copy(authState = AuthGateState.Authenticated(profile), errorMessage = null) }
             realtimeClient.connect(session.accessToken)
             refreshOperationalData(silent = false)
             startNotificationPolling()
-            runCatching { HelpDeskSyncWorker.schedule(getApplication()) }
-            // Register FCM token for push notifications
-            registerFcmToken(session)
+            if (_uiState.value.rememberUser) {
+                runCatching { HelpDeskSyncWorker.schedule(getApplication()) }
+            }
         } else {
             notificationPollingJob?.cancel()
             notificationPollingJob = null
@@ -348,14 +410,37 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private fun registerFcmToken(session: AuthSession) {
+    private fun keepSessionAliveAndSyncRealtime() {
         viewModelScope.launch {
-            try {
-                val token = FirebaseMessaging.getInstance().token.await()
-                repository.registerFcmToken(session, token)
-            } catch (e: Exception) {
-                // Silently ignore FCM token registration failures
+            when (val res = repository.keepSessionAlive()) {
+                is AppResult.Success -> {
+                    val fresh = res.data ?: return@launch
+                    if (_uiState.value.authState is AuthGateState.Authenticated) {
+                        realtimeClient.updateAccessToken(fresh.accessToken)
+                    }
+                }
+                is AppResult.Error -> {
+                    if (res.isSessionExpired) {
+                        signOut()
+                        _uiState.update { it.copy(errorMessage = res.message) }
+                    }
+                }
             }
+        }
+    }
+
+    private fun syncFcmTokenForSession(session: AuthSession) {
+        viewModelScope.launch {
+            val token = fcmTokenManager.fetchCurrentToken() ?: return@launch
+            repository.registerFcmDeviceToken(session, token)
+        }
+    }
+
+    private fun syncFcmTokenForCurrentSession() {
+        viewModelScope.launch {
+            val session = sessionStore.readSession() ?: return@launch
+            val token = fcmTokenManager.fetchCurrentToken() ?: return@launch
+            repository.registerFcmDeviceToken(session, token)
         }
     }
 
@@ -366,6 +451,19 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                 delay(20_000)
                 val auth = _uiState.value.authState
                 if (auth !is AuthGateState.Authenticated || !_uiState.value.isOnline) continue
+                // Mantém o token JWT e o canal Realtime sempre renovados antes da expiração
+                when (val alive = repository.keepSessionAlive()) {
+                    is AppResult.Success -> {
+                        alive.data?.let { realtimeClient.updateAccessToken(it.accessToken) }
+                    }
+                    is AppResult.Error -> {
+                        if (alive.isSessionExpired) {
+                            signOut()
+                            _uiState.update { it.copy(errorMessage = alive.message) }
+                            break
+                        }
+                    }
+                }
                 val res = repository.fetchNotifications()
                 if (res is AppResult.Success) {
                     val previousUnread = _uiState.value.notifications.map { it.id to it.isRead }
@@ -447,18 +545,31 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
 
     fun loadTicketDetails(ticketId: String) {
         viewModelScope.launch {
+            val cached = _uiState.value.tickets.firstOrNull { it.id == ticketId }
             _uiState.update {
                 it.copy(
+                    selectedTicket = cached,
+                    isLoadingTicketDetail = cached == null,
                     selectedTicketComments = emptyList(),
                     selectedTicketHistory = emptyList(),
                     selectedTicketAttachments = emptyList()
                 )
             }
+            val remoteTicket = (repository.fetchTicketById(ticketId) as? AppResult.Success)?.data
             val comments = (repository.fetchTicketComments(ticketId) as? AppResult.Success)?.data.orEmpty()
             val history = (repository.fetchTicketHistory(ticketId) as? AppResult.Success)?.data.orEmpty()
             val attachments = (repository.fetchTicketAttachments(ticketId) as? AppResult.Success)?.data.orEmpty()
-            _uiState.update {
-                it.copy(
+            _uiState.update { state ->
+                val resolved = remoteTicket ?: state.tickets.firstOrNull { it.id == ticketId }
+                val updatedTickets = if (remoteTicket != null && state.tickets.none { it.id == remoteTicket.id }) {
+                    listOf(remoteTicket) + state.tickets
+                } else {
+                    state.tickets
+                }
+                state.copy(
+                    tickets = updatedTickets,
+                    selectedTicket = resolved,
+                    isLoadingTicketDetail = false,
                     selectedTicketComments = comments,
                     selectedTicketHistory = history,
                     selectedTicketAttachments = attachments
@@ -472,21 +583,91 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
         description: String,
         category: TicketCategory,
         priority: TicketPriority,
+        sector: String,
         location: String,
         asset: Asset?,
-        attachments: List<TicketAttachment>,
-        onSuccess: () -> Unit
+        attachmentUris: List<Uri> = emptyList(),
+        clientProtocol: String? = null,
+        onSuccess: (Ticket) -> Unit
     ) {
         val profile = _uiState.value.currentProfile ?: return
+        if (isSubmittingTicket) return
+        isSubmittingTicket = true
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            when (val res = repository.createTicket(profile, title, description, category, priority, location, asset, attachments)) {
+            try {
+                when (val res = repository.createTicket(
+                    profile = profile,
+                    title = title,
+                    description = description,
+                    category = category,
+                    priority = priority,
+                    sector = sector,
+                    location = location,
+                    asset = asset,
+                    clientProtocol = clientProtocol
+                )) {
+                    is AppResult.Success -> {
+                        val created = res.data
+                        var failedUploads = 0
+                        if (attachmentUris.isNotEmpty()) {
+                            val context = getApplication<Application>()
+                            withContext(Dispatchers.IO) {
+                                attachmentUris.forEach { uri ->
+                                    val payload = readUriPayload(context, uri)
+                                    if (payload == null) {
+                                        failedUploads++
+                                    } else {
+                                        val uploadRes = repository.uploadTicketAttachment(
+                                            profile = profile,
+                                            ticketId = created.id,
+                                            originalFileName = payload.fileName,
+                                            mimeType = payload.mimeType,
+                                            bytes = payload.bytes
+                                        )
+                                        if (uploadRes is AppResult.Error) {
+                                            failedUploads++
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        val infoMsg = if (failedUploads == 0) {
+                            "Chamado ${created.protocol} aberto com sucesso."
+                        } else {
+                            "Chamado ${created.protocol} aberto, mas $failedUploads anexo(s) não pôde(ram) ser enviado(s)."
+                        }
+                        _uiState.update { it.copy(isLoading = false, infoMessage = infoMsg) }
+                        refreshOperationalData(silent = true)
+                        onSuccess(created)
+                    }
+                    is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
+                }
+            } finally {
+                isSubmittingTicket = false
+            }
+        }
+    }
+
+    fun changePassword(newPassword: String, onSuccess: () -> Unit) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            when (val res = repository.changePassword(newPassword)) {
                 is AppResult.Success -> {
-                    _uiState.update { it.copy(isLoading = false, infoMessage = "Chamado ${res.data.protocol} aberto com sucesso.") }
-                    refreshOperationalData(silent = true)
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            infoMessage = "Senha atualizada com sucesso."
+                        )
+                    }
                     onSuccess()
                 }
-                is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
+                is AppResult.Error -> {
+                    if (res.isSessionExpired) {
+                        signOut()
+                    }
+                    _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
+                }
             }
         }
     }
@@ -552,18 +733,9 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             val context = getApplication<Application>()
             val result = withContext(Dispatchers.IO) {
-                val resolver = context.contentResolver
-                val mime = resolver.getType(uri) ?: "image/jpeg"
-                var fileName = "anexo_${System.currentTimeMillis()}"
-                resolver.query(uri, null, null, null, null)?.use { cursor ->
-                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (cursor.moveToFirst() && nameIdx >= 0) {
-                        fileName = cursor.getString(nameIdx) ?: fileName
-                    }
-                }
-                val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                val payload = readUriPayload(context, uri)
                     ?: return@withContext AppResult.Error("Não foi possível ler o arquivo selecionado.")
-                repository.uploadTicketAttachment(profile, ticketId, fileName, mime, bytes)
+                repository.uploadTicketAttachment(profile, ticketId, payload.fileName, payload.mimeType, payload.bytes)
             }
             when (result) {
                 is AppResult.Success -> {
@@ -573,6 +745,26 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                 is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = result.message) }
             }
         }
+    }
+
+    private data class UriAttachmentPayload(
+        val fileName: String,
+        val mimeType: String,
+        val bytes: ByteArray
+    )
+
+    private fun readUriPayload(context: Application, uri: Uri): UriAttachmentPayload? {
+        val resolver = context.contentResolver
+        val mime = resolver.getType(uri) ?: "image/jpeg"
+        var fileName = "anexo_${System.currentTimeMillis()}"
+        resolver.query(uri, null, null, null, null)?.use { cursor ->
+            val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (cursor.moveToFirst() && nameIdx >= 0) {
+                fileName = cursor.getString(nameIdx) ?: fileName
+            }
+        }
+        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+        return UriAttachmentPayload(fileName = fileName, mimeType = mime, bytes = bytes)
     }
 
     fun createAsset(
@@ -649,7 +841,7 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
             _uiState.update { state ->
                 state.copy(notifications = state.notifications.map { if (it.id == id) it.copy(isRead = true) else it })
             }
-            repository.markNotificationRead(id)
+            repository.markNotificationOpened(id)
             refreshOperationalData(silent = true)
         }
     }

@@ -16,6 +16,14 @@ object SupabaseErrorParser {
     fun parse(code: Int, rawBody: String?, endpoint: String? = null): String {
         val detail = extractServerMessage(rawBody)
         val lower = (detail.ifBlank { rawBody.orEmpty() }).lowercase()
+        if (code >= 400) {
+            runCatching {
+                android.util.Log.w(
+                    "SupabaseErrorParser",
+                    "HTTP $code endpoint=${endpoint ?: "rest"} detail=${detail.take(240)}"
+                )
+            }
+        }
 
         return when {
             lower.contains("database error saving new user") ->
@@ -41,6 +49,9 @@ object SupabaseErrorParser {
             lower.contains("weak_password") || lower.contains("password should be at least") ->
                 "A senha não atende aos requisitos mínimos de segurança do Supabase."
 
+            lower.contains("same_password") || lower.contains("different from the old password") ->
+                "A nova senha precisa ser diferente da senha atual."
+
             lower.contains("rate limit") || code == 429 ->
                 "Muitas tentativas em sequência (HTTP 429). Aguarde alguns instantes e tente novamente."
 
@@ -52,6 +63,21 @@ object SupabaseErrorParser {
             lower.contains("permission denied for sequence") ->
                 "Sem permissão na sequência de protocolos no banco. Reaplique a migration 001 atualizada."
 
+            lower.contains("violates not-null constraint") || lower.contains("null value in column") ->
+                formatNotNullConstraintError(lower)
+
+            lower.contains("violates check constraint") ->
+                "Um dos valores informados não está em um formato aceito. Revise os campos e tente novamente."
+
+            lower.contains("violates foreign key constraint") ->
+                "Um item vinculado (setor ou equipamento) não foi encontrado no servidor. Atualize os dados e tente novamente."
+
+            lower.contains("duplicate key value violates unique constraint") || code == 409 ->
+                "Registro duplicado (este dado ou protocolo já está cadastrado)."
+
+            lower.contains("invalid input syntax") ->
+                "Formato de dado inválido enviado ao servidor. Revise as informações preenchidas."
+
             lower.contains("row-level security") || code == 403 ->
                 if (detail.isNotBlank()) "Acesso negado pelas políticas de segurança (RLS): $detail"
                 else "Acesso negado pelas políticas de segurança do servidor (RLS)."
@@ -61,15 +87,27 @@ object SupabaseErrorParser {
 
             code == 404 -> format404(detail, endpoint)
 
-            code == 409 ->
-                "Registro duplicado (e-mail ou código de patrimônio já existente)."
-
             detail.isNotBlank() ->
                 "Erro do servidor (HTTP $code): ${detail.take(180)}"
 
             else ->
                 "Falha na comunicação com o servidor (HTTP $code)."
         }
+    }
+
+    private fun formatNotNullConstraintError(lower: String): String = when {
+        lower.contains("\"location\"") ->
+            "Informe a localização do atendimento antes de enviar o chamado."
+        lower.contains("\"sector\"") ->
+            "Selecione o setor solicitante antes de continuar."
+        lower.contains("\"title\"") ->
+            "Informe um título objetivo para o chamado."
+        lower.contains("\"description\"") ->
+            "Informe a descrição detalhada do problema."
+        lower.contains("\"protocol\"") ->
+            "Não foi possível gerar o protocolo do chamado. Tente novamente."
+        else ->
+            "Faltam informações obrigatórias para concluir a solicitação. Revise os campos e tente novamente."
     }
 
     private fun format404(detail: String, endpoint: String?): String = when {

@@ -3,6 +3,7 @@ package com.example.presentation.auth
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -36,6 +38,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,18 +90,27 @@ import com.example.ui.theme.TechnicalCyan
 fun LoginScreen(
     isLoading: Boolean,
     isOnline: Boolean,
+    rememberUser: Boolean = true,
+    rememberedEmail: String = "",
     errorMessage: String?,
     infoMessage: String?,
-    onSignIn: (String, String) -> Unit,
+    onRememberUserChange: (Boolean) -> Unit = {},
+    onSignIn: (String, String, Boolean) -> Unit,
     onRecoverPassword: (String) -> Unit,
     onNavigateToRegister: () -> Unit,
     onClearMessages: () -> Unit
 ) {
-    var email by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf(rememberedEmail) }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var showRecoverDialog by remember { mutableStateOf(false) }
     var recoverEmail by remember { mutableStateOf("") }
+
+    LaunchedEffect(rememberedEmail) {
+        if (email.isBlank() && rememberedEmail.isNotBlank()) {
+            email = rememberedEmail
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -249,6 +262,62 @@ fun LoginScreen(
                             .testTag("login_password_input")
                     )
 
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (rememberUser) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (rememberUser) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onRememberUserChange(!rememberUser) }
+                            .testTag("login_remember_user_row")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = rememberUser,
+                                onCheckedChange = onRememberUserChange,
+                                modifier = Modifier.testTag("login_remember_user_checkbox")
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
+                            ) {
+                                Text(
+                                    text = "Lembrar usuário",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (rememberUser) {
+                                        "Manter minha conta conectada neste aparelho"
+                                    } else {
+                                        "Pedir login novamente ao fechar o aplicativo"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
@@ -265,7 +334,7 @@ fun LoginScreen(
                     }
 
                     Button(
-                        onClick = { onSignIn(email, password) },
+                        onClick = { onSignIn(email, password, rememberUser) },
                         enabled = !isLoading && email.isNotBlank() && password.length >= 6 && SupabaseConfig.isConfigured && isOnline,
                         modifier = Modifier
                             .fillMaxWidth()

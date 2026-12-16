@@ -1,8 +1,11 @@
 package com.example.presentation.notifications
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -45,6 +48,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -204,23 +208,57 @@ fun NotificationsScreen(
                 if (!hasNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     Card(
                         shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f))
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)),
+                        modifier = Modifier.testTag("notifications_disabled_banner")
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Filled.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Ativar alertas no aparelho", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                Text("Receba alertas discretos na barra do Android sem expor dados na tela bloqueada.", style = MaterialTheme.typography.bodySmall)
-                            }
-                            Button(
-                                onClick = { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
-                                modifier = Modifier.testTag("request_notification_permission_button")
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Ativar")
+                                Icon(Icons.Filled.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Notificações desativadas no Android", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "O aplicativo continua funcionando normalmente, mas você não receberá alertas push em segundo plano. Ative a permissão ou ajuste os canais nas configurações do aparelho.",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("request_notification_permission_button")
+                                ) {
+                                    Text("Ativar")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                            }
+                                        } else {
+                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                data = Uri.fromParts("package", context.packageName, null)
+                                            }
+                                        }
+                                        runCatching { context.startActivity(intent) }
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("open_android_notification_settings_button")
+                                ) {
+                                    Text("Configurações")
+                                }
                             }
                         }
                     }
@@ -285,6 +323,7 @@ fun NotificationsScreen(
                                     NotificationDestination.AdminPanel -> onOpenAdmin()
                                     NotificationDestination.AppUpdate -> onOpenUpdateMode()
                                     is NotificationDestination.TicketDetail -> onOpenTicket(dest.ticketId)
+                                    NotificationDestination.NotificationsCenter,
                                     NotificationDestination.None -> Unit
                                 }
                             }
@@ -383,11 +422,12 @@ private fun NotificationItemCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (destination != NotificationDestination.None) {
+                    if (destination != NotificationDestination.None && destination != NotificationDestination.NotificationsCenter) {
                         val actionLabel = when (destination) {
                             NotificationDestination.AdminPanel -> "Abrir painel →"
                             NotificationDestination.AppUpdate -> "Modo de atualização →"
                             is NotificationDestination.TicketDetail -> "Abrir chamado →"
+                            NotificationDestination.NotificationsCenter,
                             NotificationDestination.None -> ""
                         }
                         Text(

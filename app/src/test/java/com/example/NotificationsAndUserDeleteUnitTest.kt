@@ -42,7 +42,7 @@ class NotificationsAndUserDeleteUnitTest {
             createdAt = "2026-01-01T12:00:00Z"
         )
         assertEquals(NotificationCategory.ADMIN, NotificationClassifier.categoryOf(regNotif.eventType))
-        assertEquals(NotificationChannelType.ADMIN_ALERTS, NotificationClassifier.channelFor(regNotif.eventType))
+        assertEquals(NotificationChannelType.ACCOUNT_SECURITY, NotificationClassifier.channelFor(regNotif.eventType))
         assertEquals(NotificationDestination.AdminPanel, NotificationClassifier.destinationFor(regNotif))
         assertTrue(NotificationClassifier.isHighPriority(regNotif.eventType))
 
@@ -57,7 +57,7 @@ class NotificationsAndUserDeleteUnitTest {
             createdAt = "2026-01-01T12:05:00Z"
         )
         assertEquals(NotificationCategory.TICKETS, NotificationClassifier.categoryOf(ticketNotif.eventType))
-        assertEquals(NotificationChannelType.USER_UPDATES, NotificationClassifier.channelFor(ticketNotif.eventType))
+        assertEquals(NotificationChannelType.SUPPORT, NotificationClassifier.channelFor(ticketNotif.eventType))
         assertEquals(NotificationDestination.TicketDetail("ticket-42"), NotificationClassifier.destinationFor(ticketNotif))
 
         val broadcastNotif = AppNotification(
@@ -71,7 +71,8 @@ class NotificationsAndUserDeleteUnitTest {
             createdAt = "2026-01-01T12:10:00Z"
         )
         assertEquals(NotificationCategory.ACCOUNT, NotificationClassifier.categoryOf(broadcastNotif.eventType))
-        assertEquals(NotificationDestination.None, NotificationClassifier.destinationFor(broadcastNotif))
+        assertEquals(NotificationChannelType.ANNOUNCEMENTS, NotificationClassifier.channelFor(broadcastNotif.eventType))
+        assertEquals(NotificationDestination.NotificationsCenter, NotificationClassifier.destinationFor(broadcastNotif))
         assertTrue(NotificationClassifier.isHighPriority(broadcastNotif.eventType))
     }
 

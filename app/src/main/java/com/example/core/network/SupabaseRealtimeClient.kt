@@ -52,6 +52,22 @@ class SupabaseRealtimeClient(
         openSocket(accessToken)
     }
 
+    fun updateAccessToken(newAccessToken: String) {
+        if (!SupabaseConfig.isConfigured || newAccessToken.isBlank()) return
+        if (currentAccessToken == newAccessToken) return
+        currentAccessToken = newAccessToken
+        val ws = webSocket
+        if (ws != null && _status.value == RealtimeStatus.CONNECTED) {
+            val ref = refCounter.getAndIncrement()
+            val payload = """{"topic":"realtime:helpdesk_live","event":"access_token","payload":{"access_token":"$newAccessToken"},"ref":"$ref"}"""
+            if (!ws.send(payload)) {
+                openSocket(newAccessToken)
+            }
+        } else {
+            openSocket(newAccessToken)
+        }
+    }
+
     fun disconnect() {
         currentAccessToken = null
         heartbeatJob?.cancel()

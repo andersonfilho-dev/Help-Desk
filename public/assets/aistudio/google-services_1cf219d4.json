@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1002450151746",
+    "project_id": "helpdesk-c8aa4",
+    "storage_bucket": "helpdesk-c8aa4.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1002450151746:android:b32a6c757a68ec2c0580db",
+        "android_client_info": {
+          "package_name": "com.aistudio.helpdeskdsup.m4k9rz"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAWMlYWlhl3sOgoAAxpYztcV_ksGZn9z0k"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
