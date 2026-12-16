@@ -67,6 +67,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -78,6 +80,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import com.example.core.designsystem.IconBadge
+import com.example.core.designsystem.SectionHeader
 import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.accountStatusColor
 import com.example.domain.model.UserDevice
@@ -88,6 +92,8 @@ import com.example.ui.theme.BrassGold
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.NavyDeep
 import com.example.ui.theme.NavyElevated
+import com.example.ui.theme.NavyHeroBottom
+import com.example.ui.theme.NavyHeroTop
 import com.example.ui.theme.StatusCritical
 import com.example.ui.theme.StatusResolved
 import com.example.ui.theme.TechnicalCyan
@@ -177,33 +183,29 @@ fun ProfileScreen(
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Dados Cadastrais",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        FilledTonalButton(
-                            onClick = { showEditSheet = true },
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("profile_edit_button")
-                        ) {
-                            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Editar", style = MaterialTheme.typography.labelLarge)
+                    SectionHeader(
+                        title = "Dados Cadastrais",
+                        accentColor = TechnicalCyan,
+                        trailingContent = {
+                            FilledTonalButton(
+                                onClick = { showEditSheet = true },
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("profile_edit_button")
+                            ) {
+                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Editar", style = MaterialTheme.typography.labelLarge)
+                            }
                         }
-                    }
+                    )
 
                     ProfileInfoRow(
                         icon = Icons.Filled.Badge,
@@ -245,12 +247,16 @@ fun ProfileScreen(
         // My Equipment & Security / Preferences Card
         item {
             Card(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Conta, Equipamentos e Segurança", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    SectionHeader(
+                        title = "Conta, Equipamentos e Segurança",
+                        accentColor = BrassGold
+                    )
 
                     OutlinedButton(
                         onClick = onOpenMyEquipment,
@@ -400,10 +406,11 @@ fun ProfileScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.VerifiedUser,
-                            contentDescription = null,
-                            tint = if (uiState.rememberUser) StatusResolved else MaterialTheme.colorScheme.onSurfaceVariant
+                        IconBadge(
+                            icon = Icons.Filled.VerifiedUser,
+                            tint = if (uiState.rememberUser) StatusResolved else MaterialTheme.colorScheme.onSurfaceVariant,
+                            containerSize = 38.dp,
+                            iconSize = 20.dp
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Row(
@@ -444,9 +451,10 @@ fun ProfileScreen(
         // Theme preference
         item {
             Card(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -460,7 +468,12 @@ fun ProfileScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Filled.DarkMode, contentDescription = null, tint = TechnicalCyan)
+                        IconBadge(
+                            icon = Icons.Filled.DarkMode,
+                            tint = TechnicalCyan,
+                            containerSize = 38.dp,
+                            iconSize = 20.dp
+                        )
                         Column {
                             Text("Modo Escuro Institucional", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Text(
@@ -736,6 +749,7 @@ private fun ProfileHeroCard(
     Card(
         shape = RoundedCornerShape(24.dp),
         border = BorderStroke(1.2.dp, accent.copy(alpha = 0.5f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Box(
@@ -743,9 +757,20 @@ private fun ProfileHeroCard(
                 .fillMaxWidth()
                 .background(
                     Brush.linearGradient(
-                        colors = listOf(NavyDeep, NavyElevated)
+                        colors = listOf(NavyHeroTop, NavyHeroBottom, NavyElevated)
                     )
                 )
+                .drawBehind {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(accent.copy(alpha = 0.22f), Color.Transparent),
+                            center = Offset(size.width * 0.90f, size.height * 0.14f),
+                            radius = size.width * 0.45f
+                        ),
+                        radius = size.width * 0.45f,
+                        center = Offset(size.width * 0.90f, size.height * 0.14f)
+                    )
+                }
                 .padding(18.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -754,19 +779,20 @@ private fun ProfileHeroCard(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(62.dp)
-                            .clip(CircleShape)
-                            .background(accent.copy(alpha = 0.2f)),
-                        contentAlignment = Alignment.Center
+                    Surface(
+                        shape = CircleShape,
+                        color = accent.copy(alpha = 0.18f),
+                        border = BorderStroke(1.8.dp, accent.copy(alpha = 0.72f)),
+                        modifier = Modifier.size(64.dp)
                     ) {
-                        Text(
-                            text = initials,
-                            style = MaterialTheme.typography.titleLarge.copy(fontFamily = JetBrainsMono),
-                            fontWeight = FontWeight.Bold,
-                            color = accent
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = initials,
+                                style = MaterialTheme.typography.titleLarge.copy(fontFamily = JetBrainsMono),
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
                     }
                     Column(
                         modifier = Modifier.weight(1f),
@@ -775,7 +801,8 @@ private fun ProfileHeroCard(
                         Text(
                             text = "HELP DESK — 4º DSup",
                             style = MaterialTheme.typography.labelSmall,
-                            color = accent
+                            color = accent,
+                            fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = profile.displayName,
@@ -816,8 +843,8 @@ private fun ProfileHeroCard(
 
                 Surface(
                     onClick = onEditClick,
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color.White.copy(alpha = 0.1f),
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White.copy(alpha = 0.11f),
                     border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -826,7 +853,7 @@ private fun ProfileHeroCard(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -860,27 +887,42 @@ private fun ProfileStatChip(
 ) {
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.28f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Icon(imageVector = icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleLarge.copy(fontFamily = JetBrainsMono),
-                fontWeight = FontWeight.Bold
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(accent)
             )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                IconBadge(
+                    icon = icon,
+                    tint = accent,
+                    containerSize = 30.dp,
+                    iconSize = 16.dp,
+                    shape = RoundedCornerShape(9.dp)
+                )
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.titleLarge.copy(fontFamily = JetBrainsMono),
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -896,11 +938,12 @@ private fun ProfileInfoRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
+        IconBadge(
+            icon = icon,
             tint = TechnicalCyan,
-            modifier = Modifier.size(20.dp)
+            containerSize = 34.dp,
+            iconSize = 18.dp,
+            shape = RoundedCornerShape(10.dp)
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -911,7 +954,7 @@ private fun ProfileInfoRow(
             Text(
                 text = value,
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.SemiBold
             )
         }
     }

@@ -57,7 +57,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.designsystem.AccentStatusCard
+import com.example.core.designsystem.ClearableSearchField
 import com.example.core.designsystem.EmptyStatePanel
+import com.example.core.designsystem.IconBadge
+import com.example.core.designsystem.InstitutionalHeaderBand
 import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.assetStatusColor
 import com.example.domain.model.Asset
@@ -68,10 +72,12 @@ import com.example.domain.model.MaintenanceStatus
 import com.example.domain.model.MaintenanceType
 import com.example.domain.policy.RbacPolicy
 import com.example.presentation.HelpDeskUiState
+import com.example.ui.theme.BrassGold
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.StatusInProgress
 import com.example.ui.theme.StatusResolved
 import com.example.ui.theme.StatusWaiting
+import com.example.ui.theme.TechnicalCyan
 
 @Composable
 fun InventoryScreen(
@@ -107,6 +113,9 @@ fun InventoryScreen(
             if (canManage) {
                 FloatingActionButton(
                     onClick = { showCreateDialog = true },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.testTag("create_asset_fab")
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.cd_create_asset))
@@ -124,19 +133,24 @@ fun InventoryScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "Inventário Patrimonial",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
+                InstitutionalHeaderBand(
+                    title = "Inventário Patrimonial",
+                    subtitle = "Controle de ativos, equipamentos e manutenções STI",
+                    badgeText = "PARQUE DE TI • 4º DSup",
+                    badgeColor = BrassGold,
+                    trailingContent = {
+                        StatusPill(
+                            text = "${filtered.size}",
+                            color = TechnicalCyan,
+                            monospace = true
+                        )
+                    }
                 )
-                OutlinedTextField(
+                ClearableSearchField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Buscar patrimônio, identificação, fabricante ou setor...") },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("inventory_search_input")
+                    placeholder = "Buscar patrimônio, identificação, fabricante ou setor...",
+                    modifier = Modifier.testTag("inventory_search_input")
                 )
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -205,43 +219,46 @@ fun InventoryScreen(
 
 @Composable
 private fun AssetCard(asset: Asset, onClick: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+    val statusColor = assetStatusColor(asset.status)
+    AccentStatusCard(
+        accentColor = statusColor,
+        onClick = onClick
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Filled.Computer, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                    Text(
-                        text = asset.patrimonyCode,
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                StatusPill(asset.status.apiValue, assetStatusColor(asset.status))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                IconBadge(
+                    icon = Icons.Filled.Computer,
+                    tint = TechnicalCyan,
+                    containerSize = 30.dp,
+                    iconSize = 16.dp,
+                    shape = RoundedCornerShape(9.dp)
+                )
+                Text(
+                    text = asset.patrimonyCode,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
-            Text(asset.identification, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text(
-                text = "${asset.type.label} • ${asset.manufacturer} ${asset.model}".trim(),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = "Local: ${asset.location} • Resp.: ${asset.responsibleName.ifBlank { "Não definido" }} • Estado: ${asset.conditionState.apiValue}",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            StatusPill(asset.status.apiValue, statusColor)
         }
+        Text(asset.identification, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(
+            text = "${asset.type.label} • ${asset.manufacturer} ${asset.model}".trim(),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = "Local: ${asset.location} • Resp.: ${asset.responsibleName.ifBlank { "Não definido" }} • Estado: ${asset.conditionState.apiValue}",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -499,29 +516,28 @@ fun MaintenanceListScreen(
                         MaintenanceStatus.AGENDADA -> StatusWaiting
                         MaintenanceStatus.CANCELADA -> MaterialTheme.colorScheme.outline
                     }
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "${rec.assetPatrimony} • ${rec.type.apiValue}",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                StatusPill(rec.status.apiValue, statusColor)
-                            }
-                            Text(rec.description, style = MaterialTheme.typography.bodyMedium)
-                            Text("Técnico: ${rec.technicianName} • ${rec.performedAt.take(16).replace("T", " ")}", style = MaterialTheme.typography.labelSmall)
-                            if (rec.partsUsed.isNotBlank()) Text("Peças: ${rec.partsUsed}", style = MaterialTheme.typography.bodySmall)
-                            if (rec.result.isNotBlank()) Text("Resultado: ${rec.result}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                    AccentStatusCard(accentColor = statusColor) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${rec.assetPatrimony} • ${rec.type.apiValue}",
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            StatusPill(rec.status.apiValue, statusColor)
                         }
+                        Text(rec.description, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "Técnico: ${rec.technicianName} • ${rec.performedAt.take(16).replace("T", " ")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (rec.partsUsed.isNotBlank()) Text("Peças: ${rec.partsUsed}", style = MaterialTheme.typography.bodySmall)
+                        if (rec.result.isNotBlank()) Text("Resultado: ${rec.result}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
                     }
                 }
             }

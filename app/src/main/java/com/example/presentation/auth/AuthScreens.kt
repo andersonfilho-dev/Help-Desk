@@ -13,12 +13,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -57,6 +59,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -69,8 +73,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.core.designsystem.ConnectivityBanner
+import com.example.core.designsystem.IconBadge
 import com.example.core.designsystem.InlineErrorBanner
 import com.example.core.designsystem.InlineInfoBanner
 import com.example.core.designsystem.StatusPill
@@ -81,8 +87,10 @@ import com.example.core.network.SupabaseConfig
 import com.example.domain.model.AccountStatus
 import com.example.domain.model.DeviceMetadata
 import com.example.domain.model.UserProfile
+import com.example.ui.theme.BrassGold
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.NavyDeep
+import com.example.ui.theme.NavyHeroTop
 import com.example.ui.theme.StatusResolved
 import com.example.ui.theme.TechnicalCyan
 
@@ -119,11 +127,11 @@ fun LoginScreen(
             .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Institutional Navy Hero Header
+        // Institutional Navy Hero Header with atmospheric glow
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(236.dp)
+                .height(262.dp)
         ) {
             Image(
                 painter = painterResource(id = R.drawable.img_hero_dsup_banner_1797359977098),
@@ -137,31 +145,65 @@ fun LoginScreen(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                NavyDeep.copy(alpha = 0.55f),
-                                NavyDeep.copy(alpha = 0.92f)
+                                NavyHeroTop.copy(alpha = 0.62f),
+                                NavyDeep.copy(alpha = 0.88f),
+                                NavyDeep.copy(alpha = 0.97f)
                             )
                         )
                     )
+                    .drawBehind {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(TechnicalCyan.copy(alpha = 0.22f), Color.Transparent),
+                                center = Offset(size.width * 0.88f, size.height * 0.22f),
+                                radius = size.width * 0.45f
+                            ),
+                            radius = size.width * 0.45f,
+                            center = Offset(size.width * 0.88f, size.height * 0.22f)
+                        )
+                    }
             )
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .padding(horizontal = 24.dp, vertical = 18.dp),
+                    .padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 38.dp),
                 verticalArrangement = Arrangement.Bottom
             ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = BrassGold.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.48f))
+                ) {
+                    Text(
+                        text = "4º DEPÓSITO DE SUPRIMENTO • STI",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = BrassGold,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_launcher_emblem_1797359976982),
-                        contentDescription = stringResource(R.string.cd_app_logo),
-                        modifier = Modifier
-                            .size(58.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                    )
-                    Column {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = NavyHeroTop,
+                        border = BorderStroke(1.5.dp, BrassGold.copy(alpha = 0.72f)),
+                        shadowElevation = 6.dp
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_launcher_emblem_1797359976982),
+                            contentDescription = stringResource(R.string.cd_app_logo),
+                            modifier = Modifier
+                                .size(58.dp)
+                                .clip(RoundedCornerShape(16.dp)),
+                            contentScale = ContentScale.Crop
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "HELP DESK — 4º DSup",
                             style = MaterialTheme.typography.headlineSmall,
@@ -175,12 +217,6 @@ fun LoginScreen(
                         )
                     }
                 }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "Acesso autenticado via Supabase Auth • Protegido por RLS",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.72f)
-                )
             }
         }
 
@@ -188,41 +224,44 @@ fun LoginScreen(
             modifier = Modifier
                 .widthIn(max = 520.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 20.dp),
+                .offset(y = (-24).dp)
+                .padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            ConnectivityBanner(
-                isOnline = isOnline,
-                realtimeStatus = RealtimeStatus.DISCONNECTED,
-                showRealtime = false
-            )
-
-            if (!SupabaseConfig.isConfigured) {
-                SupabaseNotConfiguredCard()
-            }
-
-            if (!errorMessage.isNullOrBlank()) {
-                InlineErrorBanner(message = errorMessage)
-            }
-
-            if (!infoMessage.isNullOrBlank()) {
-                InlineInfoBanner(message = infoMessage)
-            }
-
             Card(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier.padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Text(
-                        text = "Entrar no sistema",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Entrar no sistema",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Acesso autenticado • Protegido por RLS",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    if (!SupabaseConfig.isConfigured) {
+                        SupabaseNotConfiguredCard()
+                    }
+
+                    if (!errorMessage.isNullOrBlank()) {
+                        InlineErrorBanner(message = errorMessage)
+                    }
+
+                    if (!infoMessage.isNullOrBlank()) {
+                        InlineInfoBanner(message = infoMessage)
+                    }
 
                     OutlinedTextField(
                         value = email,
@@ -233,6 +272,7 @@ fun LoginScreen(
                         label = { Text("E-mail institucional") },
                         leadingIcon = { Icon(Icons.Filled.Email, contentDescription = null) },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -257,6 +297,7 @@ fun LoginScreen(
                         },
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("login_password_input")
@@ -361,10 +402,26 @@ fun LoginScreen(
                             .testTag("go_to_register_button"),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text("Solicitar Cadastro de Conta")
+                        Text("Solicitar Cadastro de Conta", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
+
+            ConnectivityBanner(
+                isOnline = isOnline,
+                realtimeStatus = RealtimeStatus.DISCONNECTED,
+                showRealtime = false
+            )
+
+            Text(
+                text = "HELP DESK — 4º DSup · Versão ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp)
+            )
         }
     }
 
@@ -501,20 +558,23 @@ fun AccountStatusGateScreen(
     ) {
         Card(
             modifier = Modifier.widthIn(max = 460.dp),
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(26.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, accountStatusColor(profile.status).copy(alpha = 0.45f))
+            border = BorderStroke(1.dp, accountStatusColor(profile.status).copy(alpha = 0.45f)),
+            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
         ) {
             Column(
                 modifier = Modifier.padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = headline,
+                IconBadge(
+                    icon = icon,
                     tint = if (profile.status == AccountStatus.PENDENTE) StatusResolved else accountStatusColor(profile.status),
-                    modifier = Modifier.size(58.dp)
+                    containerSize = 72.dp,
+                    iconSize = 36.dp,
+                    shape = RoundedCornerShape(22.dp),
+                    contentDescription = headline
                 )
                 StatusPill(
                     text = statusBadgeText,

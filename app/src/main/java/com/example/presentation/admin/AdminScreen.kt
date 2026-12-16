@@ -59,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.designsystem.EmptyStatePanel
+import com.example.core.designsystem.IconBadge
 import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.accountStatusColor
 import com.example.domain.model.AccountStatus
@@ -247,15 +248,23 @@ fun AdminScreen(
                     ) {
                         items(uiState.auditLogs, key = { it.id }) { log ->
                             Card(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    modifier = Modifier.padding(14.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.Top
                                 ) {
-                                    Icon(Icons.Filled.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    IconBadge(
+                                        icon = Icons.Filled.History,
+                                        tint = TechnicalCyan,
+                                        containerSize = 36.dp,
+                                        iconSize = 18.dp,
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
                                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Text(
                                             text = "${log.action} • ${log.entityType}",

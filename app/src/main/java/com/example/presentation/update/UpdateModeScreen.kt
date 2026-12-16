@@ -55,7 +55,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import com.example.core.designsystem.IconBadge
 import com.example.core.designsystem.InlineErrorBanner
+import com.example.core.designsystem.SectionHeader
 import com.example.core.designsystem.StatusPill
 import com.example.core.update.UpdateDownloadState
 import com.example.domain.model.AppRelease
@@ -133,46 +135,38 @@ fun UpdateModeScreen(
             ) {
                 // Hero Status Card
                 Card(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(24.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
                     border = BorderStroke(
                         1.5.dp,
                         when {
                             downloadState is UpdateDownloadState.ReadyToInstall ||
                                 downloadState is UpdateDownloadState.HandedOffToSystem -> StatusResolved.copy(alpha = 0.6f)
                             hasUpdate -> TechnicalCyan.copy(alpha = 0.6f)
-                            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                            else -> MaterialTheme.colorScheme.outlineVariant
                         }
                     )
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(20.dp),
+                            .padding(22.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(68.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    (if (hasUpdate) TechnicalCyan else StatusResolved).copy(alpha = 0.16f)
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = when {
-                                    downloadState is UpdateDownloadState.ReadyToInstall -> Icons.Filled.InstallMobile
-                                    downloadState is UpdateDownloadState.HandedOffToSystem -> Icons.Filled.RestartAlt
-                                    hasUpdate -> Icons.Filled.SystemUpdate
-                                    else -> Icons.Filled.CheckCircle
-                                },
-                                contentDescription = null,
-                                tint = if (hasUpdate) TechnicalCyan else StatusResolved,
-                                modifier = Modifier.size(36.dp)
-                            )
-                        }
+                        IconBadge(
+                            icon = when {
+                                downloadState is UpdateDownloadState.ReadyToInstall -> Icons.Filled.InstallMobile
+                                downloadState is UpdateDownloadState.HandedOffToSystem -> Icons.Filled.RestartAlt
+                                hasUpdate -> Icons.Filled.SystemUpdate
+                                else -> Icons.Filled.CheckCircle
+                            },
+                            tint = if (hasUpdate) TechnicalCyan else StatusResolved,
+                            containerSize = 72.dp,
+                            iconSize = 36.dp,
+                            shape = RoundedCornerShape(22.dp)
+                        )
 
                         StatusPill(
                             text = when {
@@ -271,18 +265,18 @@ fun UpdateModeScreen(
                     // Notas da versão
                     if (latestRelease.releaseNotes.isNotBlank()) {
                         Card(
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(20.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                         ) {
                             Column(
                                 modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(
-                                    text = "Novidades desta atualização",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
+                                SectionHeader(
+                                    title = "Novidades desta atualização",
+                                    accentColor = BrassGold
                                 )
                                 Text(
                                     text = latestRelease.releaseNotes,

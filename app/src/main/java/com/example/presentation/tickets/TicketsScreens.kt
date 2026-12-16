@@ -2,30 +2,28 @@ package com.example.presentation.tickets
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,7 +39,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.designsystem.AccentStatusCard
+import com.example.core.designsystem.ClearableSearchField
 import com.example.core.designsystem.EmptyStatePanel
+import com.example.core.designsystem.InstitutionalHeaderBand
 import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.ticketPriorityColor
 import com.example.core.designsystem.ticketStatusColor
@@ -122,6 +123,9 @@ fun TicketsListScreen(
             if (RbacPolicy.canCreateTicket(profile)) {
                 FloatingActionButton(
                     onClick = onOpenCreateWizard,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.testTag("create_ticket_fab")
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.cd_create_ticket))
@@ -139,26 +143,32 @@ fun TicketsListScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = if (isStandardUser) "Meus Chamados" else "Central de Chamados",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
+                InstitutionalHeaderBand(
+                    title = if (isStandardUser) "Meus Chamados" else "Central de Chamados",
+                    subtitle = if (isStandardUser) {
+                        "Acompanhe suas solicitações e interações com a STI"
+                    } else {
+                        "Fila operacional priorizada do 4º DSup"
+                    },
+                    badgeText = "HELP DESK • 4º DSup",
+                    badgeColor = BrassGold,
+                    trailingContent = {
+                        StatusPill(
+                            text = "${filtered.size}",
+                            color = TechnicalCyan,
+                            monospace = true
+                        )
+                    }
                 )
-                OutlinedTextField(
+                ClearableSearchField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(
-                            if (isStandardUser) "Buscar por protocolo ou título..."
-                            else "Buscar por protocolo, título, setor ou solicitante..."
-                        )
+                    placeholder = if (isStandardUser) {
+                        "Buscar por protocolo ou título..."
+                    } else {
+                        "Buscar por protocolo, título, setor ou solicitante..."
                     },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("tickets_search_input")
+                    modifier = Modifier.testTag("tickets_search_input")
                 )
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -226,96 +236,93 @@ private fun TicketListCard(
     onClick: () -> Unit
 ) {
     val isCommandPriority = !isStandardUser && ticket.requesterRank.isCommandPriority && !ticket.status.isClosedOrDone
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .testTag("ticket_card_${ticket.protocol}"),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isCommandPriority) BrassGold.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surface
-        ),
-        border = BorderStroke(
-            width = if (isCommandPriority) 1.5.dp else 1.dp,
-            color = if (isCommandPriority) BrassGold.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-        )
+    val statusColor = ticketStatusColor(ticket.status)
+    val accent = if (isCommandPriority) BrassGold else statusColor
+
+    AccentStatusCard(
+        accentColor = accent,
+        onClick = onClick,
+        containerColor = if (isCommandPriority) BrassGold.copy(alpha = 0.06f) else MaterialTheme.colorScheme.surface,
+        modifier = Modifier.testTag("ticket_card_${ticket.protocol}")
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
                 ) {
                     Text(
                         text = ticket.protocol,
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
                         color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
-                    if (!isStandardUser) {
-                        StatusPill(
-                            text = if (ticket.requesterRank.isCommandPriority) "PRIORIDADE ${ticket.requesterRank.priorityBadgeLabel}" else ticket.requesterRank.code,
-                            color = if (ticket.requesterRank.isCommandPriority) BrassGold else TechnicalCyan
-                        )
-                    }
-                }
-                StatusPill(text = ticket.status.label, color = ticketStatusColor(ticket.status))
-            }
-            Text(
-                text = ticket.title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = ticket.description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = if (isStandardUser) {
-                            "${ticket.category.label} · ${ticket.location}"
-                        } else {
-                            "Solicitante: ${ticket.requesterName} • ${ticket.sector}"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Aberto: ${ticket.openedAt.take(10)} · Atualizado: ${ticket.updatedAt.take(10)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Técnico: ${ticket.assignedTechnicianName ?: "Aguardando atribuição"}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
-                StatusPill(text = ticket.priority.label, color = ticketPriorityColor(ticket.priority))
+                if (!isStandardUser) {
+                    StatusPill(
+                        text = if (ticket.requesterRank.isCommandPriority) "PRIORIDADE ${ticket.requesterRank.priorityBadgeLabel}" else ticket.requesterRank.code,
+                        color = if (ticket.requesterRank.isCommandPriority) BrassGold else TechnicalCyan
+                    )
+                }
             }
+            StatusPill(text = ticket.status.label, color = statusColor)
+        }
+        Text(
+            text = ticket.title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = ticket.description,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = if (isStandardUser) {
+                        "${ticket.category.label} · ${ticket.location}"
+                    } else {
+                        "Solicitante: ${ticket.requesterName} • ${ticket.sector}"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Aberto: ${ticket.openedAt.take(10)} · Atualizado: ${ticket.updatedAt.take(10)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Técnico: ${ticket.assignedTechnicianName ?: "Aguardando atribuição"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            StatusPill(text = ticket.priority.label, color = ticketPriorityColor(ticket.priority))
         }
     }
 }

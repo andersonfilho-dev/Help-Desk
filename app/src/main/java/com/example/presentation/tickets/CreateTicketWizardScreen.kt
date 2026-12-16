@@ -84,6 +84,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.designsystem.IconBadge
 import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.ticketPriorityColor
 import com.example.domain.model.Asset
@@ -453,7 +454,9 @@ fun CreateTicketWizardScreen(
         ) {
             LinearProgressIndicator(
                 progress = { currentStep.toFloat() / totalSteps.toFloat() },
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
             )
 
             Column(
@@ -605,30 +608,32 @@ private fun StepCategoryContent(
                         modifier = Modifier
                             .weight(1f)
                             .testTag("wizard_category_${category.name.lowercase()}"),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(18.dp),
                         colors = CardDefaults.cardColors(
                             containerColor = if (selected) {
-                                MaterialTheme.colorScheme.primaryContainer
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
                             } else {
                                 MaterialTheme.colorScheme.surface
                             }
                         ),
                         border = BorderStroke(
                             width = if (selected) 1.8.dp else 1.dp,
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-                        )
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        elevation = CardDefaults.cardElevation(defaultElevation = if (selected) 3.dp else 1.dp)
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                imageVector = categoryIcon(category),
-                                contentDescription = null,
+                            IconBadge(
+                                icon = categoryIcon(category),
                                 tint = if (selected) MaterialTheme.colorScheme.primary else TechnicalCyan,
-                                modifier = Modifier.size(26.dp)
+                                containerSize = 40.dp,
+                                iconSize = 22.dp,
+                                shape = RoundedCornerShape(12.dp)
                             )
                             Text(
                                 text = category.label,

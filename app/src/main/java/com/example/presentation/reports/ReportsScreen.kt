@@ -47,6 +47,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.designsystem.EmptyStatePanel
+import com.example.core.designsystem.SectionHeader
+import com.example.core.designsystem.StatusPill
 import com.example.domain.model.Ticket
 import com.example.domain.model.TicketCategory
 import com.example.domain.model.TicketStatus
@@ -138,12 +140,23 @@ fun ReportsScreen(
         ) {
             item {
                 Card(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Exportar Relatório Filtrado (${filteredTickets.size} chamados)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SectionHeader(
+                            title = "Exportar Relatório Filtrado",
+                            accentColor = BrassGold,
+                            trailingContent = {
+                                StatusPill(
+                                    text = "${filteredTickets.size} chamados",
+                                    color = TechnicalCyan,
+                                    monospace = true
+                                )
+                            }
+                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(
                                 onClick = {
@@ -151,11 +164,12 @@ fun ReportsScreen(
                                         shareFile(uri, "application/pdf", "Compartilhar Relatório PDF")
                                     }
                                 },
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f).testTag("export_pdf_button")
                             ) {
                                 Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Exportar PDF")
+                                Text("Exportar PDF", fontWeight = FontWeight.SemiBold)
                             }
                             OutlinedButton(
                                 onClick = {
@@ -163,11 +177,12 @@ fun ReportsScreen(
                                         shareFile(uri, "text/csv", "Compartilhar Planilha CSV")
                                     }
                                 },
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f).testTag("export_csv_button")
                             ) {
                                 Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Exportar CSV")
+                                Text("Exportar CSV", fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }

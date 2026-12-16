@@ -66,7 +66,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.designsystem.AccentStatusCard
 import com.example.core.designsystem.EmptyStatePanel
+import com.example.core.designsystem.IconBadge
+import com.example.core.designsystem.SectionHeader
 import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.ticketPriorityColor
 import com.example.core.designsystem.ticketStatusColor
@@ -75,9 +78,11 @@ import com.example.domain.model.TicketStatus
 import com.example.domain.model.UserRole
 import com.example.domain.policy.RbacPolicy
 import com.example.presentation.HelpDeskUiState
+import com.example.ui.theme.BrassGold
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.StatusCritical
 import com.example.ui.theme.StatusWaiting
+import com.example.ui.theme.TechnicalCyan
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -202,43 +207,37 @@ fun TicketDetailScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                AccentStatusCard(
+                    accentColor = ticketStatusColor(ticket.status)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StatusPill(ticket.status.label, ticketStatusColor(ticket.status))
+                        StatusPill(ticket.priority.label, ticketPriorityColor(ticket.priority))
+                    }
+                    Text(ticket.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(ticket.description, style = MaterialTheme.typography.bodyMedium)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            StatusPill(ticket.status.label, ticketStatusColor(ticket.status))
-                            StatusPill(ticket.priority.label, ticketPriorityColor(ticket.priority))
-                        }
-                        Text(ticket.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text(ticket.description, style = MaterialTheme.typography.bodyMedium)
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Solicitante: ${ticket.requesterName} (${ticket.sector})", style = MaterialTheme.typography.bodySmall)
-                                Text("Localização: ${ticket.location}", style = MaterialTheme.typography.bodySmall)
-                                Text("Técnico: ${ticket.assignedTechnicianName ?: "Não atribuído"}", style = MaterialTheme.typography.bodySmall)
-                                if (!ticket.assetLabel.isNullOrBlank()) {
-                                    Text("Equipamento: ${ticket.assetLabel}", style = MaterialTheme.typography.bodySmall)
-                                }
-                                Text("Abertura: ${ticket.openedAt.take(16).replace("T", " ")}", style = MaterialTheme.typography.labelSmall)
-                                if (!ticket.solutionApplied.isNullOrBlank()) {
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = "Solução aplicada: ${ticket.solutionApplied}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text("Solicitante: ${ticket.requesterName} (${ticket.sector})", style = MaterialTheme.typography.bodySmall)
+                            Text("Localização: ${ticket.location}", style = MaterialTheme.typography.bodySmall)
+                            Text("Técnico: ${ticket.assignedTechnicianName ?: "Não atribuído"}", style = MaterialTheme.typography.bodySmall)
+                            if (!ticket.assetLabel.isNullOrBlank()) {
+                                Text("Equipamento: ${ticket.assetLabel}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Text("Abertura: ${ticket.openedAt.take(16).replace("T", " ")}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (!ticket.solutionApplied.isNullOrBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "Solução aplicada: ${ticket.solutionApplied}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
                         }
                     }
@@ -255,15 +254,19 @@ fun TicketDetailScreen(
             if (RbacPolicy.canAttendTickets(profile)) {
                 item {
                     Card(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text("Ações de Atendimento STI", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            SectionHeader(
+                                title = "Ações de Atendimento STI",
+                                accentColor = BrassGold
+                            )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (ticket.assignedTechnicianId != profile.id) {
                                     Button(
@@ -338,22 +341,24 @@ fun TicketDetailScreen(
 
             item {
                 Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "Anexos (${uiState.selectedTicketAttachments.size})",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
+                            SectionHeader(
+                                title = "Anexos (${uiState.selectedTicketAttachments.size})",
+                                accentColor = TechnicalCyan,
+                                modifier = Modifier.weight(1f)
                             )
                             if (RbacPolicy.canCommentOnTicket(profile)) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -363,6 +368,7 @@ fun TicketDetailScreen(
                                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                             )
                                         },
+                                        shape = RoundedCornerShape(12.dp),
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                         modifier = Modifier.testTag("attach_image_button")
                                     ) {
@@ -372,6 +378,7 @@ fun TicketDetailScreen(
                                     }
                                     OutlinedButton(
                                         onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
+                                        shape = RoundedCornerShape(12.dp),
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                         modifier = Modifier.testTag("attach_pdf_button")
                                     ) {
@@ -390,17 +397,38 @@ fun TicketDetailScreen(
                             )
                         } else {
                             uiState.selectedTicketAttachments.forEach { att ->
+                                val isPdf = att.fileName.endsWith(".pdf", ignoreCase = true)
                                 Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(10.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(att.fileName, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                        Text("${(att.sizeBytes / 1024).coerceAtLeast(1)} KB", style = MaterialTheme.typography.labelSmall)
+                                        IconBadge(
+                                            icon = if (isPdf) Icons.Filled.PictureAsPdf else Icons.Filled.AttachFile,
+                                            tint = if (isPdf) StatusCritical else TechnicalCyan,
+                                            containerSize = 32.dp,
+                                            iconSize = 16.dp,
+                                            shape = RoundedCornerShape(9.dp)
+                                        )
+                                        Text(
+                                            text = att.fileName,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = "${(att.sizeBytes / 1024).coerceAtLeast(1)} KB",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
                             }
@@ -410,17 +438,26 @@ fun TicketDetailScreen(
             }
 
             item {
-                TabRow(selectedTabIndex = selectedTab) {
-                    Tab(
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        text = { Text("Comentários (${uiState.selectedTicketComments.size})") }
-                    )
-                    Tab(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        text = { Text("Histórico (${uiState.selectedTicketHistory.size})") }
-                    )
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    TabRow(
+                        selectedTabIndex = selectedTab,
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ) {
+                        Tab(
+                            selected = selectedTab == 0,
+                            onClick = { selectedTab = 0 },
+                            text = { Text("Comentários (${uiState.selectedTicketComments.size})", fontWeight = FontWeight.SemiBold) }
+                        )
+                        Tab(
+                            selected = selectedTab == 1,
+                            onClick = { selectedTab = 1 },
+                            text = { Text("Histórico (${uiState.selectedTicketHistory.size})", fontWeight = FontWeight.SemiBold) }
+                        )
+                    }
                 }
             }
 
@@ -457,57 +494,73 @@ fun TicketDetailScreen(
                 }
 
                 items(uiState.selectedTicketComments, key = { it.id }) { comment ->
-                    Card(
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (comment.isInternal) StatusWaiting.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface
-                        ),
-                        border = BorderStroke(
-                            1.dp,
-                            if (comment.isInternal) StatusWaiting.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
-                        )
+                    val commentAccent = when {
+                        comment.isInternal -> StatusWaiting
+                        comment.authorRole != UserRole.USUARIO -> TechnicalCyan
+                        else -> MaterialTheme.colorScheme.primary
+                    }
+                    AccentStatusCard(
+                        accentColor = commentAccent,
+                        containerColor = if (comment.isInternal) StatusWaiting.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surface
                     ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "${comment.authorName} (${comment.authorRole.label})",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                if (comment.isInternal) {
-                                    StatusPill("Interno STI", StatusWaiting)
-                                }
-                            }
-                            Text(comment.content, style = MaterialTheme.typography.bodyMedium)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
-                                text = comment.createdAt.take(16).replace("T", " "),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "${comment.authorName} (${comment.authorRole.label})",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
                             )
+                            if (comment.isInternal) {
+                                StatusPill("Interno STI", StatusWaiting)
+                            }
                         }
+                        Text(comment.content, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = comment.createdAt.take(16).replace("T", " "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             } else {
                 items(uiState.selectedTicketHistory, key = { it.id }) { entry ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.Top
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
-                        Icon(Icons.Filled.History, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                        Column {
-                            Text("${entry.action} por ${entry.actorName}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                            if (!entry.previousValue.isNullOrBlank() || !entry.newValue.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            IconBadge(
+                                icon = Icons.Filled.History,
+                                tint = TechnicalCyan,
+                                containerSize = 32.dp,
+                                iconSize = 16.dp,
+                                shape = RoundedCornerShape(9.dp)
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("${entry.action} por ${entry.actorName}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                if (!entry.previousValue.isNullOrBlank() || !entry.newValue.isNullOrBlank()) {
+                                    Text(
+                                        text = "${entry.previousValue.orEmpty()} → ${entry.newValue.orEmpty()}".trim(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 Text(
-                                    text = "${entry.previousValue.orEmpty()} → ${entry.newValue.orEmpty()}".trim(),
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = entry.createdAt.take(16).replace("T", " "),
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Text(entry.createdAt.take(16).replace("T", " "), style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }

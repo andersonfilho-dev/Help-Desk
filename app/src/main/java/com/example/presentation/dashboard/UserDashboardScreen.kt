@@ -48,16 +48,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.designsystem.AccentStatusCard
 import com.example.core.designsystem.EmptyStatePanel
+import com.example.core.designsystem.IconBadge
+import com.example.core.designsystem.SectionHeader
 import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.ticketStatusColor
 import com.example.domain.model.Ticket
@@ -69,6 +75,8 @@ import com.example.ui.theme.BrassGold
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.NavyDeep
 import com.example.ui.theme.NavyElevated
+import com.example.ui.theme.NavyHeroBottom
+import com.example.ui.theme.NavyHeroTop
 import com.example.ui.theme.StatusInProgress
 import com.example.ui.theme.StatusOpen
 import com.example.ui.theme.StatusResolved
@@ -221,34 +229,39 @@ fun UserDashboardScreen(
         item {
             Card(
                 shape = RoundedCornerShape(22.dp),
-                border = BorderStroke(1.2.dp, TechnicalCyan.copy(alpha = 0.45f)),
+                border = BorderStroke(1.2.dp, TechnicalCyan.copy(alpha = 0.42f)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Brush.linearGradient(colors = listOf(NavyDeep, NavyElevated)))
+                        .background(Brush.linearGradient(colors = listOf(NavyHeroTop, NavyHeroBottom, NavyElevated)))
+                        .drawBehind {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(TechnicalCyan.copy(alpha = 0.24f), Color.Transparent),
+                                    center = Offset(size.width * 0.92f, size.height * 0.15f),
+                                    radius = size.width * 0.48f
+                                ),
+                                radius = size.width * 0.48f,
+                                center = Offset(size.width * 0.92f, size.height * 0.15f)
+                            )
+                        }
                         .padding(20.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(TechnicalCyan.copy(alpha = 0.18f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.SupportAgent,
-                                    contentDescription = null,
-                                    tint = TechnicalCyan,
-                                    modifier = Modifier.size(26.dp)
-                                )
-                            }
+                            IconBadge(
+                                icon = Icons.Filled.SupportAgent,
+                                tint = TechnicalCyan,
+                                containerSize = 46.dp,
+                                iconSize = 26.dp,
+                                shape = RoundedCornerShape(14.dp)
+                            )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "Precisa de suporte?",
@@ -292,10 +305,10 @@ fun UserDashboardScreen(
         // 4.3 Ticket Summary Indicators (Clickable -> filtered Tickets list)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Resumo dos seus chamados",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                SectionHeader(
+                    title = "Resumo dos seus chamados",
+                    subtitle = "Toque em um indicador para filtrar",
+                    accentColor = TechnicalCyan
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -349,10 +362,9 @@ fun UserDashboardScreen(
         // 4.5 Quick Access Shortcuts
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Acesso rápido",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                SectionHeader(
+                    title = "Acesso rápido",
+                    accentColor = BrassGold
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -388,25 +400,22 @@ fun UserDashboardScreen(
 
         // 4.4 Recent User Tickets
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Chamados recentes",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                if (myTickets.isNotEmpty()) {
-                    TextButton(
-                        onClick = { onOpenTicketsWithFilter(TicketFilterBucket.ALL) },
-                        modifier = Modifier.testTag("user_dashboard_view_all_tickets")
-                    ) {
-                        Text("Ver todos")
+            SectionHeader(
+                title = "Chamados recentes",
+                accentColor = StatusOpen,
+                trailingContent = if (myTickets.isNotEmpty()) {
+                    {
+                        TextButton(
+                            onClick = { onOpenTicketsWithFilter(TicketFilterBucket.ALL) },
+                            modifier = Modifier.testTag("user_dashboard_view_all_tickets")
+                        ) {
+                            Text("Ver todos", fontWeight = FontWeight.SemiBold)
+                        }
                     }
+                } else {
+                    null
                 }
-            }
+            )
         }
 
         if (recentTickets.isEmpty()) {
@@ -450,66 +459,100 @@ private fun UserHeaderCard(
         }
     }
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = NavyDeep,
+        border = BorderStroke(1.dp, TechnicalCyan.copy(alpha = 0.25f)),
+        shadowElevation = 4.dp,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Surface(
-            onClick = onOpenProfile,
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+        Box(
             modifier = Modifier
-                .size(52.dp)
-                .testTag("user_header_avatar")
+                .fillMaxWidth()
+                .background(Brush.linearGradient(listOf(NavyHeroTop, NavyHeroBottom)))
+                .drawBehind {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(BrassGold.copy(alpha = 0.16f), Color.Transparent),
+                            center = Offset(size.width * 0.06f, size.height * 0.90f),
+                            radius = size.width * 0.35f
+                        ),
+                        radius = size.width * 0.35f,
+                        center = Offset(size.width * 0.06f, size.height * 0.90f)
+                    )
+                }
+                .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(
-                    text = initials,
-                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    onClick = onOpenProfile,
+                    shape = CircleShape,
+                    color = TechnicalCyan.copy(alpha = 0.18f),
+                    border = BorderStroke(1.5.dp, BrassGold.copy(alpha = 0.72f)),
+                    modifier = Modifier
+                        .size(52.dp)
+                        .testTag("user_header_avatar")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = initials,
+                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = onOpenProfile),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "HELP DESK — 4º DSup",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = BrassGold,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Olá, $greetingName!",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+                ) {
+                    IconButton(
+                        onClick = onRefresh,
+                        modifier = Modifier.testTag("user_dashboard_refresh_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = stringResource(R.string.cd_refresh),
+                            tint = Color.White
+                        )
+                    }
+                }
             }
-        }
-
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .clickable(onClick = onOpenProfile),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = "HELP DESK — 4º DSup",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = "Olá, $greetingName!",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
-        IconButton(
-            onClick = onRefresh,
-            modifier = Modifier.testTag("user_dashboard_refresh_button")
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Refresh,
-                contentDescription = stringResource(R.string.cd_refresh)
-            )
         }
     }
 }
@@ -529,37 +572,48 @@ private fun UserMetricTile(
         modifier = modifier.testTag(testTag),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(accent)
+            )
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(20.dp)
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconBadge(
+                        icon = icon,
+                        tint = accent,
+                        containerSize = 36.dp,
+                        iconSize = 18.dp,
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    Text(
+                        text = value.toString(),
+                        style = MaterialTheme.typography.headlineMedium.copy(fontFamily = JetBrainsMono),
+                        fontWeight = FontWeight.Bold,
+                        color = accent
+                    )
+                }
                 Text(
-                    text = value.toString(),
-                    style = MaterialTheme.typography.headlineSmall.copy(fontFamily = JetBrainsMono),
-                    fontWeight = FontWeight.Bold,
-                    color = accent
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }
@@ -576,9 +630,10 @@ private fun QuickAccessTile(
     Card(
         onClick = onClick,
         modifier = modifier.testTag(testTag),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(
             modifier = Modifier
@@ -587,24 +642,18 @@ private fun QuickAccessTile(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(accent.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
+            IconBadge(
+                icon = icon,
+                tint = accent,
+                containerSize = 42.dp,
+                iconSize = 22.dp,
+                shape = RoundedCornerShape(13.dp)
+            )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -617,60 +666,58 @@ private fun UserRecentTicketCard(
     ticket: Ticket,
     onClick: () -> Unit
 ) {
-    Card(
+    val statusColor = ticketStatusColor(ticket.status)
+    AccentStatusCard(
+        accentColor = statusColor,
         onClick = onClick,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("user_recent_ticket_${ticket.protocol}"),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.32f))
+        modifier = Modifier.testTag("user_recent_ticket_${ticket.protocol}")
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
             ) {
                 Text(
                     text = ticket.protocol,
-                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
                     color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold
-                )
-                StatusPill(
-                    text = ticket.status.label,
-                    color = ticketStatusColor(ticket.status)
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                 )
             }
+            StatusPill(
+                text = ticket.status.label,
+                color = statusColor
+            )
+        }
+        Text(
+            text = ticket.title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
-                text = ticket.title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2,
+                text = "${ticket.category.label} · ${ticket.openedAt.take(10)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = ticket.assignedTechnicianName?.let { "Técnico: $it" } ?: "Aguardando técnico",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "${ticket.category.label} · ${ticket.openedAt.take(10)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = ticket.assignedTechnicianName?.let { "Técnico: $it" } ?: "Aguardando técnico",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
         }
     }
 }

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -51,6 +52,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -67,8 +69,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.core.designsystem.AccentStatusCard
 import com.example.core.designsystem.ConnectivityBanner
 import com.example.core.designsystem.EmptyStatePanel
+import com.example.core.designsystem.IconBadge
+import com.example.core.designsystem.InstitutionalHeaderBand
 import com.example.core.designsystem.StatusPill
 import com.example.core.notifications.NotificationCategory
 import com.example.core.notifications.NotificationClassifier
@@ -168,40 +173,60 @@ fun NotificationsScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Notificações e Alertas",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = onRefresh,
-                        modifier = Modifier.testTag("refresh_notifications_button")
-                    ) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Atualizar notificações")
-                    }
-                    if (uiState.unreadNotificationsCount > 0) {
-                        IconButton(
-                            onClick = onMarkAllRead,
-                            modifier = Modifier.testTag("mark_all_read_button")
-                        ) {
-                            Icon(Icons.Filled.DoneAll, contentDescription = "Marcar todas como lidas")
+                InstitutionalHeaderBand(
+                    title = "Notificações e Alertas",
+                    subtitle = if (uiState.unreadNotificationsCount > 0) {
+                        "${uiState.unreadNotificationsCount} alerta(s) aguardando leitura"
+                    } else {
+                        "Tudo em dia com as atualizações do 4º DSup"
+                    },
+                    badgeText = "CENTRAL PUSH • FCM",
+                    badgeColor = TechnicalCyan,
+                    trailingContent = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.White.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
+                            ) {
+                                IconButton(
+                                    onClick = onRefresh,
+                                    modifier = Modifier.testTag("refresh_notifications_button")
+                                ) {
+                                    Icon(Icons.Filled.Refresh, contentDescription = "Atualizar notificações", tint = Color.White)
+                                }
+                            }
+                            if (uiState.unreadNotificationsCount > 0) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = TechnicalCyan.copy(alpha = 0.22f),
+                                    border = BorderStroke(1.dp, TechnicalCyan.copy(alpha = 0.45f))
+                                ) {
+                                    IconButton(
+                                        onClick = onMarkAllRead,
+                                        modifier = Modifier.testTag("mark_all_read_button")
+                                    ) {
+                                        Icon(Icons.Filled.DoneAll, contentDescription = "Marcar todas como lidas", tint = Color.White)
+                                    }
+                                }
+                            }
+                            if (hasReadNotifications) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.White.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
+                                ) {
+                                    IconButton(
+                                        onClick = onClearRead,
+                                        modifier = Modifier.testTag("clear_read_notifications_button")
+                                    ) {
+                                        Icon(Icons.Filled.DeleteSweep, contentDescription = "Limpar notificações lidas", tint = Color.White)
+                                    }
+                                }
+                            }
                         }
                     }
-                    if (hasReadNotifications) {
-                        IconButton(
-                            onClick = onClearRead,
-                            modifier = Modifier.testTag("clear_read_notifications_button")
-                        ) {
-                            Icon(Icons.Filled.DeleteSweep, contentDescription = "Limpar notificações lidas")
-                        }
-                    }
-                }
+                )
 
                 ConnectivityBanner(isOnline = uiState.isOnline, realtimeStatus = uiState.realtimeStatus)
 
@@ -370,31 +395,25 @@ private fun NotificationItemCard(
     val badge = NotificationClassifier.badgeLabel(notif.eventType)
     val destination = NotificationClassifier.destinationFor(notif)
 
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .testTag("notification_card_${notif.id}"),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (notif.isRead) MaterialTheme.colorScheme.surface else accent.copy(alpha = 0.1f)
-        ),
-        border = BorderStroke(
-            1.dp,
-            if (notif.isRead) MaterialTheme.colorScheme.outline.copy(alpha = 0.3f) else accent.copy(alpha = 0.55f)
-        )
+    AccentStatusCard(
+        accentColor = if (notif.isRead) MaterialTheme.colorScheme.outlineVariant else accent,
+        onClick = onClick,
+        containerColor = if (notif.isRead) MaterialTheme.colorScheme.surface else accent.copy(alpha = 0.08f),
+        modifier = Modifier.testTag("notification_card_${notif.id}")
     ) {
         Row(
-            modifier = Modifier.padding(14.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.Top
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = badge,
-                tint = if (notif.isRead) MaterialTheme.colorScheme.onSurfaceVariant else accent
+            IconBadge(
+                icon = icon,
+                tint = if (notif.isRead) MaterialTheme.colorScheme.onSurfaceVariant else accent,
+                containerSize = 40.dp,
+                iconSize = 20.dp,
+                shape = RoundedCornerShape(12.dp),
+                contentDescription = badge
             )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -411,7 +430,11 @@ private fun NotificationItemCard(
                         color = if (notif.isRead) MaterialTheme.colorScheme.onSurfaceVariant else accent
                     )
                 }
-                Text(notif.message, style = MaterialTheme.typography.bodySmall)
+                Text(
+                    text = notif.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

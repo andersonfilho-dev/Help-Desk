@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
@@ -60,8 +61,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.designsystem.AccentStatusCard
 import com.example.core.designsystem.ConnectivityBanner
 import com.example.core.designsystem.ErrorRetryCard
+import com.example.core.designsystem.IconBadge
+import com.example.core.designsystem.SectionHeader
 import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.ticketPriorityColor
 import com.example.core.designsystem.ticketStatusColor
@@ -102,7 +106,9 @@ fun DashboardScreen(
         // Institutional Hero Card
         item {
             Card(
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, TechnicalCyan.copy(alpha = 0.28f)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
@@ -118,8 +124,8 @@ fun DashboardScreen(
                             .background(
                                 Brush.horizontalGradient(
                                     colors = listOf(
-                                        NavyDeep.copy(alpha = 0.94f),
-                                        NavyDeep.copy(alpha = 0.72f)
+                                        NavyDeep.copy(alpha = 0.96f),
+                                        NavyDeep.copy(alpha = 0.78f)
                                     )
                                 )
                             )
@@ -133,12 +139,23 @@ fun DashboardScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "HELP DESK — 4º DSup",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = TechnicalCyan
-                                )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = BrassGold.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.45f))
+                                ) {
+                                    Text(
+                                        text = "HELP DESK — 4º DSup • STI",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = BrassGold,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
+                                    )
+                                }
                                 Text(
                                     text = "Olá, ${profile.displayName}",
                                     style = MaterialTheme.typography.headlineSmall,
@@ -150,18 +167,24 @@ fun DashboardScreen(
                                 Text(
                                     text = "${profile.identityDetail} • ${profile.role.label}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.78f)
+                                    color = Color.White.copy(alpha = 0.80f)
                                 )
                             }
-                            IconButton(
-                                onClick = onRefresh,
-                                modifier = Modifier.testTag("dashboard_refresh_button")
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.White.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Refresh,
-                                    contentDescription = stringResource(R.string.cd_refresh),
-                                    tint = Color.White
-                                )
+                                IconButton(
+                                    onClick = onRefresh,
+                                    modifier = Modifier.testTag("dashboard_refresh_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Refresh,
+                                        contentDescription = stringResource(R.string.cd_refresh),
+                                        tint = Color.White
+                                    )
+                                }
                             }
                         }
 
@@ -240,10 +263,10 @@ fun DashboardScreen(
 
         // KPI Grid — Chamados
         item {
-            Text(
-                text = "Indicadores de Chamados",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+            SectionHeader(
+                title = "Indicadores de Chamados",
+                subtitle = "Monitoramento operacional em tempo real",
+                accentColor = TechnicalCyan
             )
         }
 
@@ -298,10 +321,10 @@ fun DashboardScreen(
 
         // Últimas Atividades
         item {
-            Text(
-                text = "Últimas Atividades",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+            SectionHeader(
+                title = "Últimas Atividades",
+                subtitle = "Chamados mais recentes na fila STI",
+                accentColor = BrassGold
             )
         }
 
@@ -398,22 +421,32 @@ private fun QuickActionTile(
     modifier: Modifier = Modifier
 ) {
     Card(
-        modifier = modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 14.dp, horizontal = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(imageVector = icon, contentDescription = title, tint = tint, modifier = Modifier.size(24.dp))
+            IconBadge(
+                icon = icon,
+                tint = tint,
+                containerSize = 42.dp,
+                iconSize = 22.dp,
+                shape = RoundedCornerShape(13.dp),
+                contentDescription = title
+            )
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -431,27 +464,43 @@ private fun KpiCard(
 ) {
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.3f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(imageVector = icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-            Text(
-                text = value.toString(),
-                style = MaterialTheme.typography.headlineSmall.copy(fontFamily = JetBrainsMono),
-                fontWeight = FontWeight.Bold
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(accent)
             )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                IconBadge(
+                    icon = icon,
+                    tint = accent,
+                    containerSize = 30.dp,
+                    iconSize = 16.dp,
+                    shape = RoundedCornerShape(9.dp)
+                )
+                Text(
+                    text = value.toString(),
+                    style = MaterialTheme.typography.headlineSmall.copy(fontFamily = JetBrainsMono),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -463,17 +512,33 @@ fun DistributionChartCard(
     barColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val totalCount = data.values.sum()
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(text = title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            SectionHeader(
+                title = title,
+                accentColor = barColor,
+                trailingContent = if (totalCount > 0) {
+                    {
+                        StatusPill(
+                            text = totalCount.toString(),
+                            color = barColor,
+                            monospace = true
+                        )
+                    }
+                } else {
+                    null
+                }
+            )
             if (data.isEmpty()) {
                 Text(
                     text = "Aguardando registros reais para exibir o gráfico.",
@@ -485,14 +550,16 @@ fun DistributionChartCard(
                 val trackColor = MaterialTheme.colorScheme.surfaceVariant
                 data.entries.sortedByDescending { it.value }.take(6).forEach { (label, count) ->
                     val ratio = count.toFloat() / maxVal.toFloat()
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = label,
                                 style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -501,7 +568,8 @@ fun DistributionChartCard(
                             Text(
                                 text = count.toString(),
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                color = barColor
                             )
                         }
                         Canvas(
@@ -514,9 +582,12 @@ fun DistributionChartCard(
                                 size = size,
                                 cornerRadius = CornerRadius(12f, 12f)
                             )
+                            val fillWidth = size.width * ratio.coerceIn(0.05f, 1f)
                             drawRoundRect(
-                                color = barColor,
-                                size = Size(size.width * ratio.coerceIn(0.05f, 1f), size.height),
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(barColor.copy(alpha = 0.78f), barColor)
+                                ),
+                                size = Size(fillWidth, size.height),
                                 cornerRadius = CornerRadius(12f, 12f)
                             )
                         }
@@ -533,65 +604,62 @@ private fun CompactActivityTicketCard(
     onClick: () -> Unit
 ) {
     val isCommandPriority = ticket.requesterRank.isCommandPriority && !ticket.status.isClosedOrDone
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isCommandPriority) BrassGold.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surface
-        ),
-        border = BorderStroke(
-            1.dp,
-            if (isCommandPriority) BrassGold.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
-        )
+    val accent = if (isCommandPriority) BrassGold else ticketStatusColor(ticket.status)
+    AccentStatusCard(
+        accentColor = accent,
+        onClick = onClick,
+        containerColor = if (isCommandPriority) BrassGold.copy(alpha = 0.06f) else MaterialTheme.colorScheme.surface
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
                 ) {
                     Text(
                         text = ticket.protocol,
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    StatusPill(
-                        text = if (ticket.requesterRank.isCommandPriority) "★ ${ticket.requesterRank.priorityBadgeLabel}" else ticket.requesterRank.code,
-                        color = if (ticket.requesterRank.isCommandPriority) BrassGold else TechnicalCyan
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                     )
                 }
-                StatusPill(text = ticket.status.label, color = ticketStatusColor(ticket.status))
-            }
-            Text(
-                text = ticket.title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "${ticket.category.label} • ${ticket.sector}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                StatusPill(
+                    text = if (ticket.requesterRank.isCommandPriority) "★ ${ticket.requesterRank.priorityBadgeLabel}" else ticket.requesterRank.code,
+                    color = if (ticket.requesterRank.isCommandPriority) BrassGold else TechnicalCyan
                 )
-                StatusPill(text = ticket.priority.label, color = ticketPriorityColor(ticket.priority))
             }
+            StatusPill(text = ticket.status.label, color = ticketStatusColor(ticket.status))
+        }
+        Text(
+            text = ticket.title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "${ticket.category.label} • ${ticket.sector}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            StatusPill(text = ticket.priority.label, color = ticketPriorityColor(ticket.priority))
         }
     }
 }
