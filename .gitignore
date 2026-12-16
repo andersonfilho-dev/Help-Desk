@@ -2,7 +2,7 @@
 .gradle
 .kotlin
 /local.properties
-/updates/
+
 /build
 /.idea/
 .cxx
