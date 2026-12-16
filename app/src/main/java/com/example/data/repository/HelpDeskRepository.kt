@@ -1057,6 +1057,33 @@ class HelpDeskRepository(
         }
     }
 
+    suspend fun uploadAppReleaseApk(
+        profile: UserProfile,
+        originalFileName: String,
+        bytes: ByteArray
+    ): AppResult<String> = withAuthorizedSession { bearer, _ ->
+        if (profile.role != UserRole.ADMINISTRADOR && profile.role != UserRole.SUPERADMIN) {
+            return@withAuthorizedSession AppResult.Error("Acesso negado: requer perfil Administrador ou Superadmin.")
+        }
+        if (bytes.isEmpty() || bytes.size > 104857600L) {
+            return@withAuthorizedSession AppResult.Error("O arquivo APK excede o limite de 100 MB.")
+        }
+        val cleanName = originalFileName.ifBlank { "helpdesk_update.apk" }.replace(" ", "_")
+        val objectPath = "v_${System.currentTimeMillis()}_$cleanName"
+        val uploadResp = api.uploadAppReleaseBinary(
+            bearer = bearer,
+            upsert = "true",
+            objectPath = objectPath,
+            body = bytes.toRequestBody("application/vnd.android.package-archive".toMediaTypeOrNull())
+        )
+        if (!uploadResp.isSuccessful) {
+            return@withAuthorizedSession AppResult.Error(parseErrorMessage(uploadResp.code(), uploadResp.errorBody()?.string(), "storage/app-releases"))
+        }
+        val supabaseUrl = SupabaseConfig.baseUrl.trimEnd('/')
+        val publicUrl = "$supabaseUrl/storage/v1/object/public/app-releases/$objectPath"
+        AppResult.Success(publicUrl)
+    }
+
     suspend fun publishAppRelease(
         versionCode: Int,
         versionName: String,

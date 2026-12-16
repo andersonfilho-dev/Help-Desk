@@ -202,6 +202,14 @@ interface SupabaseApiService {
         @Body body: RequestBody
     ): Response<ResponseBody>
 
+    @POST("storage/v1/object/app-releases/{objectPath}")
+    suspend fun uploadAppReleaseBinary(
+        @Header("Authorization") bearer: String,
+        @Header("x-upsert") upsert: String = "true",
+        @Path(value = "objectPath", encoded = true) objectPath: String,
+        @Body body: RequestBody
+    ): Response<ResponseBody>
+
     // --- ASSETS (INVENTÁRIO PATRIMONIAL) ---
     @GET("rest/v1/assets")
     suspend fun getAssets(

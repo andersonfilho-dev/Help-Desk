@@ -1150,6 +1150,44 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun uploadAndPublishAppRelease(
+        fileName: String,
+        bytes: ByteArray,
+        versionCode: Int,
+        versionName: String,
+        releaseNotes: String,
+        isMandatory: Boolean,
+        onSuccess: () -> Unit = {}
+    ) {
+        val profile = _uiState.value.currentProfile ?: run {
+            _uiState.update { it.copy(errorMessage = "Perfil não carregado.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = "Enviando APK para o Supabase Storage...") }
+            when (val uploadRes = repository.uploadAppReleaseApk(profile, fileName, bytes)) {
+                is AppResult.Success -> {
+                    val publicUrl = uploadRes.data
+                    when (val pubRes = repository.publishAppRelease(versionCode, versionName, publicUrl, releaseNotes, isMandatory)) {
+                        is AppResult.Success -> {
+                            _uiState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    infoMessage = "APK enviado e versão v$versionName publicada! Notificações enviadas a todos os usuários."
+                                )
+                            }
+                            checkForAppUpdate(userInitiated = false)
+                            refreshOperationalData(silent = true)
+                            onSuccess()
+                        }
+                        is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = pubRes.message) }
+                    }
+                }
+                is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = uploadRes.message) }
+            }
+        }
+    }
+
     fun updateOwnProfile(
         fullName: String,
         warName: String,
