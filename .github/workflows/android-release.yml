@@ -26,10 +26,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
-          java-version: "17"
+          java-version: "21"
           distribution: "temurin"
 
       - name: Setup Gradle
@@ -41,6 +41,7 @@ jobs:
             printf "SUPABASE_URL=%s\nSUPABASE_ANON_KEY=%s\n" \
               "${{ secrets.SUPABASE_URL }}" "${{ secrets.SUPABASE_ANON_KEY }}" > .env
           elif [ -f .env.example ]; then
+            echo "::warning::Secrets SUPABASE_URL e/ou SUPABASE_ANON_KEY não configurados no GitHub. Usando .env.example."
             cp .env.example .env
           fi
 
@@ -81,6 +82,13 @@ jobs:
           echo "file=${TARGET_NAME}" >> "$GITHUB_OUTPUT"
           echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
 
+      - name: Upload APK as GitHub Actions Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: helpdesk-4dsup-${{ steps.ver.outputs.tag }}-apk
+          path: ${{ steps.apk.outputs.file }}
+          if-no-files-found: error
+
       - name: Create GitHub Release with APK
         id: release
         uses: softprops/action-gh-release@v2
@@ -94,7 +102,12 @@ jobs:
             **SHA-256:** `${{ steps.apk.outputs.sha256 }}`
           files: ${{ steps.apk.outputs.file }}
 
-      - name: Notify Supabase app_releases (optional automatic push to phones)
+      - name: Warn if Supabase auto-update secrets are missing
+        if: ${{ secrets.SUPABASE_URL == '' || secrets.SUPABASE_SERVICE_ROLE_KEY == '' }}
+        run: |
+          echo "::warning::Atualização automática no celular NÃO foi disparada porque os secrets SUPABASE_URL e/ou SUPABASE_SERVICE_ROLE_KEY não estão configurados em Settings > Secrets and variables > Actions no GitHub."
+
+      - name: Notify Supabase app_releases (automatic push to phones)
         if: ${{ secrets.SUPABASE_URL != '' && secrets.SUPABASE_SERVICE_ROLE_KEY != '' }}
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -115,6 +128,7 @@ jobs:
               "download_url": os.environ["DOWNLOAD_URL"],
               "release_notes": os.environ["RELEASE_NOTES"][:500],
               "is_mandatory": os.environ["IS_MANDATORY"].lower() == "true",
+              "is_active": True,
               "sha256_checksum": os.environ["SHA256"]
           }).encode("utf-8")
           req = urllib.request.Request(
