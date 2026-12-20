@@ -152,4 +152,23 @@ class NotificationsAndUserDeleteUnitTest {
         assertFalse(AppUpdatePolicy.isSafeDownloadUrl("http://github.com/org/repo/releases/download/v1.2/app.apk"))
         assertFalse(AppUpdatePolicy.isSafeDownloadUrl("file:///sdcard/app.apk"))
     }
+
+    @Test
+    fun `chat message notification routes directly to chat room with high priority`() {
+        val chatNotif = AppNotification(
+            id = "n-chat",
+            userId = "u1",
+            title = "Nova mensagem no Plantão STI",
+            message = "Sgt Silva: Já estamos verificando o ponto de rede.",
+            eventType = "CHAT_MESSAGE",
+            referenceId = "room-abc-123",
+            isRead = false,
+            createdAt = "2026-01-01T12:20:00Z"
+        )
+        assertEquals(NotificationCategory.TICKETS, NotificationClassifier.categoryOf(chatNotif.eventType))
+        assertEquals(NotificationChannelType.SUPPORT, NotificationClassifier.channelFor(chatNotif.eventType))
+        assertEquals(NotificationDestination.ChatRoom("room-abc-123"), NotificationClassifier.destinationFor(chatNotif))
+        assertEquals("Chat STI", NotificationClassifier.badgeLabel(chatNotif.eventType))
+        assertTrue(NotificationClassifier.isHighPriority(chatNotif.eventType))
+    }
 }

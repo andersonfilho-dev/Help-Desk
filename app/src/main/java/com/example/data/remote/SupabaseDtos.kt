@@ -8,6 +8,10 @@ import com.example.domain.model.AssetCondition
 import com.example.domain.model.AssetStatus
 import com.example.domain.model.AssetType
 import com.example.domain.model.AuditLog
+import com.example.domain.model.ChatChannelType
+import com.example.domain.model.ChatMessage
+import com.example.domain.model.ChatRoom
+import com.example.domain.model.ChatRoomStatus
 import com.example.domain.model.EmploymentBond
 import com.example.domain.model.MaintenanceRecord
 import com.example.domain.model.MaintenanceStatus
@@ -649,3 +653,87 @@ data class UpdateOwnProfileRpcRequest(
     @Json(name = "p_war_name") val warName: String,
     @Json(name = "p_sector") val sector: String
 )
+
+@JsonClass(generateAdapter = true)
+data class ChatRoomDto(
+    val id: String,
+    @Json(name = "channel_type") val channelType: String? = "SUPPORT_DESK",
+    val title: String? = "",
+    val subtitle: String? = "",
+    val sector: String? = "",
+    @Json(name = "created_by") val createdBy: String? = "",
+    @Json(name = "created_by_name") val createdByName: String? = "",
+    @Json(name = "assigned_staff_id") val assignedStaffId: String? = null,
+    @Json(name = "assigned_staff_name") val assignedStaffName: String? = null,
+    val status: String? = "OPEN",
+    @Json(name = "last_message_preview") val lastMessagePreview: String? = "",
+    @Json(name = "last_message_sender") val lastMessageSender: String? = "",
+    @Json(name = "last_message_at") val lastMessageAt: String? = null,
+    @Json(name = "message_count") val messageCount: Int? = 0,
+    @Json(name = "created_at") val createdAt: String? = null,
+    @Json(name = "updated_at") val updatedAt: String? = null
+) {
+    fun toDomain() = ChatRoom(
+        id = id,
+        channelType = ChatChannelType.fromApi(channelType),
+        title = title.orEmpty().ifBlank { "Conversa STI" },
+        subtitle = subtitle.orEmpty(),
+        sector = sector.orEmpty(),
+        createdBy = createdBy.orEmpty(),
+        createdByName = createdByName.orEmpty().ifBlank { "Usuário" },
+        assignedStaffId = assignedStaffId,
+        assignedStaffName = assignedStaffName,
+        status = ChatRoomStatus.fromApi(status),
+        lastMessagePreview = lastMessagePreview.orEmpty(),
+        lastMessageSender = lastMessageSender.orEmpty(),
+        lastMessageAt = lastMessageAt.orEmpty().ifBlank { updatedAt.orEmpty().ifBlank { createdAt.orEmpty() } },
+        messageCount = messageCount ?: 0,
+        createdAt = createdAt.orEmpty(),
+        updatedAt = updatedAt.orEmpty()
+    )
+}
+
+@JsonClass(generateAdapter = true)
+data class CreateChatRoomDto(
+    @Json(name = "channel_type") val channelType: String,
+    val title: String,
+    val subtitle: String = "",
+    val sector: String = "",
+    @Json(name = "created_by") val createdBy: String,
+    @Json(name = "created_by_name") val createdByName: String,
+    val status: String = "OPEN"
+)
+
+@JsonClass(generateAdapter = true)
+data class ChatMessageDto(
+    val id: String,
+    @Json(name = "room_id") val roomId: String,
+    @Json(name = "sender_id") val senderId: String? = "",
+    @Json(name = "sender_name") val senderName: String? = "",
+    @Json(name = "sender_role") val senderRole: String? = "USUARIO",
+    val content: String? = "",
+    @Json(name = "is_internal") val isInternal: Boolean? = false,
+    @Json(name = "created_at") val createdAt: String? = null
+) {
+    fun toDomain() = ChatMessage(
+        id = id,
+        roomId = roomId,
+        senderId = senderId.orEmpty(),
+        senderName = senderName.orEmpty().ifBlank { "Usuário" },
+        senderRole = UserRole.fromApi(senderRole),
+        content = content.orEmpty(),
+        isInternal = isInternal == true,
+        createdAt = createdAt.orEmpty()
+    )
+}
+
+@JsonClass(generateAdapter = true)
+data class CreateChatMessageDto(
+    @Json(name = "room_id") val roomId: String,
+    @Json(name = "sender_id") val senderId: String,
+    @Json(name = "sender_name") val senderName: String,
+    @Json(name = "sender_role") val senderRole: String,
+    val content: String,
+    @Json(name = "is_internal") val isInternal: Boolean = false
+)
+

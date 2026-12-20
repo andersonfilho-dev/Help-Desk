@@ -28,7 +28,9 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ConfirmationNumber
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
@@ -91,6 +93,8 @@ fun DashboardScreen(
     onOpenAdmin: () -> Unit,
     onOpenReports: () -> Unit,
     onOpenMaintenance: () -> Unit,
+    onOpenChats: () -> Unit = {},
+    onOpenStiTeamChat: () -> Unit = {},
     onEnterUpdateMode: () -> Unit
 ) {
     val profile = uiState.currentProfile ?: return
@@ -223,40 +227,71 @@ fun DashboardScreen(
 
         // Quick Module Shortcuts (RBAC-aware)
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (RbacPolicy.canViewReports(profile)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (RbacPolicy.canAccessStiTeamChat(profile)) {
+                        QuickActionTile(
+                            title = "Equipe STI",
+                            icon = Icons.Filled.Groups,
+                            tint = BrassGold,
+                            onClick = onOpenStiTeamChat,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("dashboard_sti_team_chat_tile")
+                        )
+                    }
                     QuickActionTile(
-                        title = "Relatórios",
-                        icon = Icons.Filled.Assessment,
+                        title = if (uiState.openSupportDeskChatsCount > 0) {
+                            "Chats (${uiState.openSupportDeskChatsCount})"
+                        } else {
+                            "Chats"
+                        },
+                        icon = Icons.Filled.Forum,
                         tint = TechnicalCyan,
-                        onClick = onOpenReports,
+                        onClick = onOpenChats,
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("dashboard_reports_tile")
+                            .testTag("dashboard_chats_tile")
                     )
                 }
-                QuickActionTile(
-                    title = "Manutenção",
-                    icon = Icons.Filled.Build,
-                    tint = StatusWaiting,
-                    onClick = onOpenMaintenance,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("dashboard_maintenance_tile")
-                )
-                if (RbacPolicy.canAccessAdminPanel(profile)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (RbacPolicy.canViewReports(profile)) {
+                        QuickActionTile(
+                            title = "Relatórios",
+                            icon = Icons.Filled.Assessment,
+                            tint = TechnicalCyan,
+                            onClick = onOpenReports,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("dashboard_reports_tile")
+                        )
+                    }
                     QuickActionTile(
-                        title = "Admin STI",
-                        icon = Icons.Filled.AdminPanelSettings,
-                        tint = BrassGold,
-                        onClick = onOpenAdmin,
+                        title = "Manutenção",
+                        icon = Icons.Filled.Build,
+                        tint = StatusWaiting,
+                        onClick = onOpenMaintenance,
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("dashboard_admin_tile")
+                            .testTag("dashboard_maintenance_tile")
                     )
+                    if (RbacPolicy.canAccessAdminPanel(profile)) {
+                        QuickActionTile(
+                            title = "Admin STI",
+                            icon = Icons.Filled.AdminPanelSettings,
+                            tint = BrassGold,
+                            onClick = onOpenAdmin,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("dashboard_admin_tile")
+                        )
+                    }
                 }
             }
         }

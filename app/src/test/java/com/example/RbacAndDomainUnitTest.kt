@@ -81,4 +81,35 @@ class RbacAndDomainUnitTest {
         assertTrue(TicketStatus.RESOLVIDO.isClosedOrDone)
         assertFalse(TicketStatus.ABERTO.isClosedOrDone)
     }
+
+    @Test
+    fun chatPermissionsEnforceRoleHierarchyAndStiPrivacy() {
+        val user = profile(UserRole.USUARIO, AccountStatus.APROVADO)
+        val consulta = profile(UserRole.CONSULTA, AccountStatus.APROVADO)
+        val tech = profile(UserRole.TECNICO, AccountStatus.APROVADO)
+        val admin = profile(UserRole.ADMINISTRADOR, AccountStatus.APROVADO)
+        val superAdmin = profile(UserRole.SUPERADMIN, AccountStatus.APROVADO)
+        val pendingTech = profile(UserRole.TECNICO, AccountStatus.PENDENTE)
+
+        assertTrue(RbacPolicy.canAccessChatHub(user))
+        assertTrue(RbacPolicy.canCreateSupportDeskChat(user))
+        assertTrue(RbacPolicy.canSendChatMessage(user))
+        assertFalse(RbacPolicy.canAccessStiTeamChat(user))
+
+        assertTrue(RbacPolicy.canAccessChatHub(consulta))
+        assertFalse(RbacPolicy.canCreateSupportDeskChat(consulta))
+        assertFalse(RbacPolicy.canSendChatMessage(consulta))
+        assertFalse(RbacPolicy.canAccessStiTeamChat(consulta))
+
+        listOf(tech, admin, superAdmin).forEach { staff ->
+            assertTrue(RbacPolicy.canAccessChatHub(staff))
+            assertTrue(RbacPolicy.canCreateSupportDeskChat(staff))
+            assertTrue(RbacPolicy.canAccessStiTeamChat(staff))
+            assertTrue(RbacPolicy.canSendChatMessage(staff))
+        }
+
+        assertFalse(RbacPolicy.canAccessChatHub(pendingTech))
+        assertFalse(RbacPolicy.canAccessStiTeamChat(pendingTech))
+        assertFalse(RbacPolicy.canSendChatMessage(pendingTech))
+    }
 }

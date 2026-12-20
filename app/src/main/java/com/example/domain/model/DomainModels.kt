@@ -605,3 +605,55 @@ object AppUpdatePolicy {
         return clean.length > 12 && !clean.contains(" ")
     }
 }
+
+enum class ChatChannelType(val apiValue: String, val label: String) {
+    TICKET("TICKET", "Chat do Chamado"),
+    SUPPORT_DESK("SUPPORT_DESK", "Plantão STI"),
+    STI_TEAM("STI_TEAM", "Equipe STI");
+
+    companion object {
+        fun fromApi(value: String?): ChatChannelType =
+            entries.firstOrNull { it.apiValue.equals(value?.trim(), ignoreCase = true) } ?: SUPPORT_DESK
+    }
+}
+
+enum class ChatRoomStatus(val apiValue: String, val label: String) {
+    OPEN("OPEN", "Aberto"),
+    CLOSED("CLOSED", "Encerrado");
+
+    companion object {
+        fun fromApi(value: String?): ChatRoomStatus =
+            entries.firstOrNull { it.apiValue.equals(value?.trim(), ignoreCase = true) } ?: OPEN
+    }
+}
+
+data class ChatRoom(
+    val id: String,
+    val channelType: ChatChannelType,
+    val title: String,
+    val subtitle: String = "",
+    val sector: String = "",
+    val createdBy: String,
+    val createdByName: String,
+    val assignedStaffId: String? = null,
+    val assignedStaffName: String? = null,
+    val status: ChatRoomStatus = ChatRoomStatus.OPEN,
+    val lastMessagePreview: String = "",
+    val lastMessageSender: String = "",
+    val lastMessageAt: String = "",
+    val messageCount: Int = 0,
+    val createdAt: String = "",
+    val updatedAt: String = ""
+)
+
+data class ChatMessage(
+    val id: String,
+    val roomId: String,
+    val senderId: String,
+    val senderName: String,
+    val senderRole: UserRole = UserRole.USUARIO,
+    val content: String,
+    val isInternal: Boolean = false,
+    val createdAt: String = ""
+)
+

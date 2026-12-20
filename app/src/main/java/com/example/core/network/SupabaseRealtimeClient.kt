@@ -124,6 +124,9 @@ class SupabaseRealtimeClient(
                   "broadcast": {"self": false},
                   "postgres_changes": [
                     {"event": "*", "schema": "public", "table": "tickets"},
+                    {"event": "INSERT", "schema": "public", "table": "ticket_comments"},
+                    {"event": "*", "schema": "public", "table": "chat_rooms"},
+                    {"event": "INSERT", "schema": "public", "table": "chat_messages"},
                     {"event": "INSERT", "schema": "public", "table": "notifications"},
                     {"event": "*", "schema": "public", "table": "profiles"},
                     {"event": "INSERT", "schema": "public", "table": "app_releases"}

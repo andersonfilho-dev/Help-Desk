@@ -361,4 +361,47 @@ interface SupabaseApiService {
         @Header("Authorization") bearer: String,
         @Body body: AdminUserActionRequest
     ): Response<ResponseBody>
+
+    // --- UNIFIED REALTIME CHAT SYSTEM ---
+    @GET("rest/v1/chat_rooms")
+    suspend fun getChatRooms(
+        @Header("Authorization") bearer: String,
+        @Query("select") select: String = "*",
+        @Query("id") idFilter: String? = null,
+        @Query("order") order: String = "last_message_at.desc"
+    ): Response<List<ChatRoomDto>>
+
+    @Headers("Prefer: return=representation")
+    @POST("rest/v1/chat_rooms")
+    suspend fun createChatRoom(
+        @Header("Authorization") bearer: String,
+        @Body body: CreateChatRoomDto
+    ): Response<List<ChatRoomDto>>
+
+    @Headers("Prefer: return=representation")
+    @PATCH("rest/v1/chat_rooms")
+    suspend fun updateChatRoom(
+        @Header("Authorization") bearer: String,
+        @Query("id") idFilter: String,
+        @Body patch: Map<String, @JvmSuppressWildcards Any?>
+    ): Response<List<ChatRoomDto>>
+
+    @GET("rest/v1/chat_messages")
+    suspend fun getChatMessages(
+        @Header("Authorization") bearer: String,
+        @Query("room_id") roomIdFilter: String,
+        @Query("order") order: String = "created_at.asc"
+    ): Response<List<ChatMessageDto>>
+
+    @Headers("Prefer: return=representation")
+    @POST("rest/v1/chat_messages")
+    suspend fun sendChatMessage(
+        @Header("Authorization") bearer: String,
+        @Body body: CreateChatMessageDto
+    ): Response<List<ChatMessageDto>>
+
+    @POST("rest/v1/rpc/ensure_default_sti_team_room")
+    suspend fun invokeEnsureDefaultStiTeamRoomRpc(
+        @Header("Authorization") bearer: String
+    ): Response<ResponseBody>
 }

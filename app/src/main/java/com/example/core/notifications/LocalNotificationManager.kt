@@ -70,6 +70,7 @@ enum class NotificationChannelType(
 sealed interface NotificationDestination {
     data object AdminPanel : NotificationDestination
     data class TicketDetail(val ticketId: String) : NotificationDestination
+    data class ChatRoom(val roomId: String) : NotificationDestination
     data object AppUpdate : NotificationDestination
     data object NotificationsCenter : NotificationDestination
     data object None : NotificationDestination
@@ -136,7 +137,8 @@ object NotificationClassifier {
         "TICKET_RESOLVED",
         "TICKET_CLOSED",
         "TICKET_STATUS_CHANGED",
-        "TICKET_COMMENT" -> NotificationCategory.TICKETS
+        "TICKET_COMMENT",
+        "CHAT_MESSAGE" -> NotificationCategory.TICKETS
         else -> NotificationCategory.ACCOUNT
     }
 
@@ -186,6 +188,7 @@ object NotificationClassifier {
         "TICKET_WAITING_USER",
         "TICKET_RESOLVED",
         "TICKET_USER_REPLY",
+        "CHAT_MESSAGE",
         "ADMIN_ANNOUNCEMENT",
         "APP_UPDATE",
         "ACCOUNT_APPROVED",
@@ -207,6 +210,7 @@ object NotificationClassifier {
         "TICKET_COMMENT" -> "Resposta STI"
         "TICKET_USER_REPLY" -> "Resposta"
         "TICKET_INTERNAL_NOTE" -> "Nota Interna"
+        "CHAT_MESSAGE" -> "Chat STI"
         "ADMIN_ANNOUNCEMENT" -> "Comunicado STI"
         "APP_UPDATE" -> "Atualização"
         "ACCOUNT_APPROVED", "APPROVE", "REACTIVATE" -> "Aprovado"
@@ -223,6 +227,9 @@ object NotificationClassifier {
         return when (type) {
             "NEW_REGISTRATION" -> NotificationDestination.AdminPanel
             "APP_UPDATE" -> NotificationDestination.AppUpdate
+            "CHAT_MESSAGE" -> {
+                if (ref.isNotBlank()) NotificationDestination.ChatRoom(ref) else NotificationDestination.NotificationsCenter
+            }
             "TICKET_CREATED",
             "TICKET_ASSIGNED",
             "TICKET_IN_PROGRESS",

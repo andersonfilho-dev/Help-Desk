@@ -32,6 +32,10 @@ import com.example.domain.model.AssetStatus
 import com.example.domain.model.AssetType
 import com.example.domain.model.AuditLog
 import com.example.domain.model.AuthSession
+import com.example.domain.model.ChatChannelType
+import com.example.domain.model.ChatMessage
+import com.example.domain.model.ChatRoom
+import com.example.domain.model.ChatRoomStatus
 import com.example.domain.model.DashboardMetrics
 import com.example.domain.model.DeviceMetadata
 import com.example.domain.model.EmploymentBond
@@ -102,6 +106,11 @@ data class HelpDeskUiState(
     val latestRelease: AppRelease? = null,
     val isUpdateModeActive: Boolean = false,
     val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle,
+    val chatRooms: List<ChatRoom> = emptyList(),
+    val selectedChatRoom: ChatRoom? = null,
+    val selectedChatMessages: List<ChatMessage> = emptyList(),
+    val isLoadingChatMessages: Boolean = false,
+    val isSendingChatMessage: Boolean = false,
     val metrics: DashboardMetrics = DashboardMetrics()
 ) {
     val currentProfile: UserProfile?
@@ -113,6 +122,19 @@ data class HelpDeskUiState(
 
     val unreadNotificationsCount: Int
         get() = notifications.count { !it.isRead }
+
+    val unreadChatNotificationsCount: Int
+        get() = notifications.count {
+            !it.isRead && it.eventType.trim().uppercase() in setOf(
+                "CHAT_MESSAGE",
+                "TICKET_COMMENT",
+                "TICKET_USER_REPLY",
+                "TICKET_INTERNAL_NOTE"
+            )
+        }
+
+    val openSupportDeskChatsCount: Int
+        get() = chatRooms.count { it.channelType == ChatChannelType.SUPPORT_DESK && it.status == ChatRoomStatus.OPEN }
 
     val hasAvailableUpdate: Boolean
         get() = AppUpdatePolicy.isUpdateAvailable(BuildConfig.VERSION_CODE, latestRelease)
@@ -185,13 +207,17 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                 }
                 if (_uiState.value.authState is AuthGateState.Authenticated) {
                     refreshOperationalData(silent = true)
+                    refreshActiveConversationSilently()
                 }
             }
         }
         viewModelScope.launch {
             PushRefreshBus.events.collect {
                 when (_uiState.value.authState) {
-                    is AuthGateState.Authenticated -> refreshOperationalData(silent = true)
+                    is AuthGateState.Authenticated -> {
+                        refreshOperationalData(silent = true)
+                        refreshActiveConversationSilently()
+                    }
                     is AuthGateState.RestrictedAccount -> refreshAccountStatus()
                     else -> Unit
                 }
@@ -487,6 +513,7 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
             val assetsRes = repository.fetchAssets()
             val maintenanceRes = repository.fetchMaintenanceRecords()
             val notifRes = repository.fetchNotifications()
+            val chatRoomsRes = repository.fetchChatRooms()
             val devicesRes = repository.fetchDevices(
                 userIdFilter = if (RbacPolicy.canAccessAdminPanel(profile)) null else profile.id
             )
@@ -501,7 +528,7 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                 AppResult.Success(emptyList())
             }
 
-            val firstError = listOf(ticketsRes, assetsRes, maintenanceRes, notifRes, devicesRes, profilesRes, auditRes)
+            val firstError = listOf(ticketsRes, assetsRes, maintenanceRes, notifRes, chatRoomsRes, devicesRes, profilesRes, auditRes)
                 .filterIsInstance<AppResult.Error>()
                 .firstOrNull()
 
@@ -515,6 +542,7 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
             val assets = (assetsRes as? AppResult.Success)?.data ?: _uiState.value.assets
             val maintenance = (maintenanceRes as? AppResult.Success)?.data ?: _uiState.value.maintenanceRecords
             val notifications = (notifRes as? AppResult.Success)?.data ?: _uiState.value.notifications
+            val chatRooms = (chatRoomsRes as? AppResult.Success)?.data ?: _uiState.value.chatRooms
             val devices = (devicesRes as? AppResult.Success)?.data ?: _uiState.value.userDevices
             val profiles = (profilesRes as? AppResult.Success)?.data ?: _uiState.value.allProfiles
             val audits = (auditRes as? AppResult.Success)?.data ?: _uiState.value.auditLogs
@@ -533,6 +561,10 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                     assets = assets,
                     maintenanceRecords = maintenance,
                     notifications = notifications,
+                    chatRooms = chatRooms,
+                    selectedChatRoom = it.selectedChatRoom?.let { active ->
+                        chatRooms.firstOrNull { room -> room.id == active.id } ?: active
+                    },
                     userDevices = devices,
                     allProfiles = profiles,
                     auditLogs = audits,
@@ -1254,6 +1286,269 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                 reportExporter.exportSummaryPdf(state.metrics, filteredTickets, state.assets)
             }
             onUriReady(uri)
+        }
+    }
+
+    private fun refreshActiveConversationSilently() {
+        val activeTicketId = _uiState.value.selectedTicket?.id
+        val activeRoomId = _uiState.value.selectedChatRoom?.id
+        viewModelScope.launch {
+            if (!activeTicketId.isNullOrBlank()) {
+                val comments = (repository.fetchTicketComments(activeTicketId) as? AppResult.Success)?.data
+                if (comments != null) {
+                    _uiState.update { state ->
+                        if (state.selectedTicket?.id == activeTicketId) {
+                            state.copy(selectedTicketComments = comments)
+                        } else {
+                            state
+                        }
+                    }
+                }
+            }
+            if (!activeRoomId.isNullOrBlank()) {
+                val room = (repository.fetchChatRoomById(activeRoomId) as? AppResult.Success)?.data
+                val messages = (repository.fetchChatMessages(activeRoomId) as? AppResult.Success)?.data
+                _uiState.update { state ->
+                    if (state.selectedChatRoom?.id == activeRoomId) {
+                        state.copy(
+                            selectedChatRoom = room ?: state.selectedChatRoom,
+                            selectedChatMessages = messages ?: state.selectedChatMessages
+                        )
+                    } else {
+                        state
+                    }
+                }
+            }
+        }
+    }
+
+    fun loadChatRoom(roomId: String, silent: Boolean = false) {
+        viewModelScope.launch {
+            val cached = _uiState.value.chatRooms.firstOrNull { it.id == roomId }
+            if (!silent) {
+                _uiState.update {
+                    it.copy(
+                        selectedChatRoom = cached,
+                        isLoadingChatMessages = true,
+                        selectedChatMessages = if (it.selectedChatRoom?.id == roomId) it.selectedChatMessages else emptyList()
+                    )
+                }
+            }
+            val remoteRoom = (repository.fetchChatRoomById(roomId) as? AppResult.Success)?.data
+            val msgRes = repository.fetchChatMessages(roomId)
+            val messages = (msgRes as? AppResult.Success)?.data
+            val errMsg = (msgRes as? AppResult.Error)?.message
+            _uiState.update { state ->
+                val resolved = remoteRoom ?: state.chatRooms.firstOrNull { it.id == roomId } ?: state.selectedChatRoom
+                val updatedRooms = if (remoteRoom != null) {
+                    if (state.chatRooms.any { it.id == remoteRoom.id }) {
+                        state.chatRooms.map { if (it.id == remoteRoom.id) remoteRoom else it }
+                    } else {
+                        listOf(remoteRoom) + state.chatRooms
+                    }
+                } else {
+                    state.chatRooms
+                }
+                state.copy(
+                    chatRooms = updatedRooms,
+                    selectedChatRoom = resolved,
+                    selectedChatMessages = messages ?: state.selectedChatMessages,
+                    isLoadingChatMessages = false,
+                    errorMessage = if (!silent && errMsg != null) errMsg else state.errorMessage
+                )
+            }
+        }
+    }
+
+    fun clearSelectedChatRoom() {
+        _uiState.update { it.copy(selectedChatRoom = null, selectedChatMessages = emptyList()) }
+    }
+
+    fun openDefaultStiTeamRoom(onRoomReady: (ChatRoom) -> Unit) {
+        val profile = _uiState.value.currentProfile ?: return
+        if (!RbacPolicy.canAccessStiTeamChat(profile)) {
+            _uiState.update { it.copy(errorMessage = "Canal restrito à equipe técnica e administrativa.") }
+            return
+        }
+        val existing = _uiState.value.chatRooms.firstOrNull { it.channelType == ChatChannelType.STI_TEAM }
+        if (existing != null) {
+            onRoomReady(existing)
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            when (val res = repository.ensureDefaultStiTeamRoom(profile)) {
+                is AppResult.Success -> {
+                    val room = res.data
+                    _uiState.update { state ->
+                        val updated = if (state.chatRooms.any { it.id == room.id }) {
+                            state.chatRooms
+                        } else {
+                            listOf(room) + state.chatRooms
+                        }
+                        state.copy(isLoading = false, chatRooms = updated)
+                    }
+                    onRoomReady(room)
+                }
+                is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
+            }
+        }
+    }
+
+    fun createSupportDeskChat(
+        subject: String,
+        initialMessage: String,
+        onRoomReady: (ChatRoom) -> Unit
+    ) {
+        val profile = _uiState.value.currentProfile ?: return
+        if (!RbacPolicy.canCreateSupportDeskChat(profile)) return
+        val cleanSubject = subject.trim().ifBlank { "Atendimento rápido — ${profile.sector}" }
+        val cleanMsg = initialMessage.trim()
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            when (val res = repository.createChatRoom(
+                profile = profile,
+                channelType = ChatChannelType.SUPPORT_DESK,
+                title = cleanSubject,
+                subtitle = "${profile.displayName} · ${profile.sector}"
+            )) {
+                is AppResult.Success -> {
+                    var room = res.data
+                    if (cleanMsg.isNotBlank()) {
+                        val msgRes = repository.sendChatMessage(profile, room.id, cleanMsg, isInternal = false)
+                        if (msgRes is AppResult.Success) {
+                            room = room.copy(
+                                lastMessagePreview = cleanMsg.take(160),
+                                lastMessageSender = profile.displayName,
+                                messageCount = room.messageCount + 1
+                            )
+                        }
+                    }
+                    _uiState.update { state ->
+                        state.copy(
+                            isLoading = false,
+                            chatRooms = listOf(room) + state.chatRooms.filterNot { it.id == room.id }
+                        )
+                    }
+                    onRoomReady(room)
+                }
+                is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
+            }
+        }
+    }
+
+    fun createStiTeamChat(
+        title: String,
+        subtitle: String,
+        onRoomReady: (ChatRoom) -> Unit
+    ) {
+        val profile = _uiState.value.currentProfile ?: return
+        if (!RbacPolicy.canAccessStiTeamChat(profile)) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            when (val res = repository.createChatRoom(
+                profile = profile,
+                channelType = ChatChannelType.STI_TEAM,
+                title = title,
+                subtitle = subtitle.ifBlank { "Canal interno criado por ${profile.displayName}" }
+            )) {
+                is AppResult.Success -> {
+                    val room = res.data
+                    _uiState.update { state ->
+                        state.copy(
+                            isLoading = false,
+                            chatRooms = listOf(room) + state.chatRooms.filterNot { it.id == room.id }
+                        )
+                    }
+                    onRoomReady(room)
+                }
+                is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
+            }
+        }
+    }
+
+    fun sendChatMessage(roomId: String, content: String, isInternal: Boolean = false) {
+        val profile = _uiState.value.currentProfile ?: return
+        if (!RbacPolicy.canSendChatMessage(profile)) return
+        val allowInternal = isInternal && RbacPolicy.canAccessStiTeamChat(profile)
+        val cleanContent = content.trim()
+        if (cleanContent.isBlank()) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSendingChatMessage = true, errorMessage = null) }
+            when (val res = repository.sendChatMessage(profile, roomId, cleanContent, allowInternal)) {
+                is AppResult.Success -> {
+                    val msg = res.data
+                    _uiState.update { state ->
+                        val nextMessages = (state.selectedChatMessages + msg).distinctBy { it.id }
+                        val preview = if (msg.isInternal) "[Interno STI] ${msg.content.take(150)}" else msg.content.take(160)
+                        val updatedRooms = state.chatRooms.map { room ->
+                            if (room.id == roomId) {
+                                room.copy(
+                                    lastMessagePreview = preview,
+                                    lastMessageSender = msg.senderName,
+                                    lastMessageAt = msg.createdAt.ifBlank { room.lastMessageAt },
+                                    messageCount = room.messageCount + 1
+                                )
+                            } else room
+                        }
+                        state.copy(
+                            isSendingChatMessage = false,
+                            selectedChatMessages = nextMessages,
+                            chatRooms = updatedRooms,
+                            selectedChatRoom = state.selectedChatRoom?.let { active ->
+                                if (active.id == roomId) {
+                                    active.copy(
+                                        lastMessagePreview = preview,
+                                        lastMessageSender = msg.senderName,
+                                        messageCount = active.messageCount + 1
+                                    )
+                                } else active
+                            }
+                        )
+                    }
+                }
+                is AppResult.Error -> _uiState.update { it.copy(isSendingChatMessage = false, errorMessage = res.message) }
+            }
+        }
+    }
+
+    fun toggleChatRoomStatus(room: ChatRoom) {
+        val nextStatus = if (room.status == ChatRoomStatus.OPEN) ChatRoomStatus.CLOSED else ChatRoomStatus.OPEN
+        viewModelScope.launch {
+            when (val res = repository.updateChatRoomStatus(room.id, nextStatus)) {
+                is AppResult.Success -> {
+                    val updated = res.data
+                    _uiState.update { state ->
+                        state.copy(
+                            chatRooms = state.chatRooms.map { if (it.id == updated.id) updated else it },
+                            selectedChatRoom = if (state.selectedChatRoom?.id == updated.id) updated else state.selectedChatRoom,
+                            infoMessage = if (updated.status == ChatRoomStatus.CLOSED) "Conversa encerrada." else "Conversa reaberta."
+                        )
+                    }
+                }
+                is AppResult.Error -> _uiState.update { it.copy(errorMessage = res.message) }
+            }
+        }
+    }
+
+    fun assignChatRoomToMe(room: ChatRoom) {
+        val profile = _uiState.value.currentProfile ?: return
+        if (!RbacPolicy.canAccessStiTeamChat(profile)) return
+        viewModelScope.launch {
+            when (val res = repository.assignChatRoomStaff(room.id, profile)) {
+                is AppResult.Success -> {
+                    val updated = res.data
+                    _uiState.update { state ->
+                        state.copy(
+                            chatRooms = state.chatRooms.map { if (it.id == updated.id) updated else it },
+                            selectedChatRoom = if (state.selectedChatRoom?.id == updated.id) updated else state.selectedChatRoom,
+                            infoMessage = "Você assumiu este atendimento no Plantão STI."
+                        )
+                    }
+                }
+                is AppResult.Error -> _uiState.update { it.copy(errorMessage = res.message) }
+            }
         }
     }
 

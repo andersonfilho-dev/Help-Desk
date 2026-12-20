@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.helpdeskdsup.m4k9rz"
     minSdk = 24
     targetSdk = 36
-    versionCode = (project.findProperty("APP_VERSION_CODE") as String?)?.toIntOrNull() ?: 1
-    versionName = (project.findProperty("APP_VERSION_NAME") as String?)?.takeIf { it.isNotBlank() } ?: "1.0"
+    versionCode = (project.findProperty("APP_VERSION_CODE") as String?)?.toIntOrNull() ?: 3
+    versionName = (project.findProperty("APP_VERSION_NAME") as String?)?.takeIf { it.isNotBlank() } ?: "1.5"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

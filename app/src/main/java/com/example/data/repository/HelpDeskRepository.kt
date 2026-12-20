@@ -10,6 +10,8 @@ import com.example.data.remote.AdminToggleRankRpcRequest
 import com.example.data.remote.AdminUpdateUserRankRpcRequest
 import com.example.data.remote.AdminUserActionRequest
 import com.example.data.remote.CreateAssetDto
+import com.example.data.remote.CreateChatMessageDto
+import com.example.data.remote.CreateChatRoomDto
 import com.example.data.remote.CreateMaintenanceDto
 import com.example.data.remote.CreateProfileFallbackDto
 import com.example.data.remote.CreateTicketAttachmentDto
@@ -37,6 +39,10 @@ import com.example.domain.model.AssetStatus
 import com.example.domain.model.AssetType
 import com.example.domain.model.AuditLog
 import com.example.domain.model.AuthSession
+import com.example.domain.model.ChatChannelType
+import com.example.domain.model.ChatMessage
+import com.example.domain.model.ChatRoom
+import com.example.domain.model.ChatRoomStatus
 import com.example.domain.model.DashboardMetrics
 import com.example.domain.model.DeviceMetadata
 import com.example.domain.model.EmploymentBond
@@ -1147,6 +1153,165 @@ class HelpDeskRepository(
             )
         }
         AppResult.Error(parseErrorMessage(rpcResp.code(), rpcResp.errorBody()?.string(), "rpc/update_own_profile"))
+    }
+
+    // --- UNIFIED REALTIME CHAT OPERATIONS ---
+
+    suspend fun fetchChatRooms(): AppResult<List<ChatRoom>> = withAuthorizedSession { bearer, _ ->
+        val resp = api.getChatRooms(bearer = bearer)
+        if (resp.isSuccessful) {
+            AppResult.Success(resp.body().orEmpty().map { it.toDomain() })
+        } else if (resp.code() == 404) {
+            AppResult.Success(emptyList())
+        } else {
+            AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rest/chat_rooms"))
+        }
+    }
+
+    suspend fun fetchChatRoomById(roomId: String): AppResult<ChatRoom?> = withAuthorizedSession { bearer, _ ->
+        val resp = api.getChatRooms(bearer = bearer, idFilter = "eq.$roomId")
+        if (resp.isSuccessful) {
+            AppResult.Success(resp.body()?.firstOrNull()?.toDomain())
+        } else if (resp.code() == 404) {
+            AppResult.Success(null)
+        } else {
+            AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rest/chat_rooms"))
+        }
+    }
+
+    suspend fun ensureDefaultStiTeamRoom(profile: UserProfile): AppResult<ChatRoom> =
+        withAuthorizedSession { bearer, _ ->
+            if (profile.role !in setOf(UserRole.TECNICO, UserRole.ADMINISTRADOR, UserRole.SUPERADMIN)) {
+                return@withAuthorizedSession AppResult.Error("Acesso restrito à equipe técnica e administrativa.")
+            }
+            val listResp = api.getChatRooms(bearer = bearer)
+            if (listResp.isSuccessful) {
+                val existing = listResp.body().orEmpty()
+                    .map { it.toDomain() }
+                    .firstOrNull { it.channelType == ChatChannelType.STI_TEAM }
+                if (existing != null) {
+                    return@withAuthorizedSession AppResult.Success(existing)
+                }
+            }
+            runCatching { api.invokeEnsureDefaultStiTeamRoomRpc(bearer = bearer) }
+            val afterRpcResp = api.getChatRooms(bearer = bearer)
+            if (afterRpcResp.isSuccessful) {
+                val existingAfterRpc = afterRpcResp.body().orEmpty()
+                    .map { it.toDomain() }
+                    .firstOrNull { it.channelType == ChatChannelType.STI_TEAM }
+                if (existingAfterRpc != null) {
+                    return@withAuthorizedSession AppResult.Success(existingAfterRpc)
+                }
+            }
+            val fallbackResp = api.createChatRoom(
+                bearer = bearer,
+                body = CreateChatRoomDto(
+                    channelType = ChatChannelType.STI_TEAM.apiValue,
+                    title = "Plantão Geral — Equipe STI",
+                    subtitle = "Canal interno para coordenação de atendimentos e passagem de serviço",
+                    sector = "STI — Tecnologia da Informação",
+                    createdBy = profile.id,
+                    createdByName = profile.displayName,
+                    status = ChatRoomStatus.OPEN.apiValue
+                )
+            )
+            val created = fallbackResp.body()?.firstOrNull()?.toDomain()
+            if (fallbackResp.isSuccessful && created != null) {
+                AppResult.Success(created)
+            } else {
+                AppResult.Error(parseErrorMessage(fallbackResp.code(), fallbackResp.errorBody()?.string(), "rest/chat_rooms"))
+            }
+        }
+
+    suspend fun createChatRoom(
+        profile: UserProfile,
+        channelType: ChatChannelType,
+        title: String,
+        subtitle: String
+    ): AppResult<ChatRoom> = withAuthorizedSession { bearer, _ ->
+        val cleanTitle = title.trim()
+        if (cleanTitle.length < 3) {
+            return@withAuthorizedSession AppResult.Error("Informe um assunto com pelo menos 3 caracteres.")
+        }
+        val resp = api.createChatRoom(
+            bearer = bearer,
+            body = CreateChatRoomDto(
+                channelType = channelType.apiValue,
+                title = cleanTitle.take(100),
+                subtitle = subtitle.trim().take(180),
+                sector = profile.sector,
+                createdBy = profile.id,
+                createdByName = profile.displayName,
+                status = ChatRoomStatus.OPEN.apiValue
+            )
+        )
+        val created = resp.body()?.firstOrNull()?.toDomain()
+        if (resp.isSuccessful && created != null) AppResult.Success(created)
+        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rest/chat_rooms"))
+    }
+
+    suspend fun updateChatRoomStatus(
+        roomId: String,
+        status: ChatRoomStatus
+    ): AppResult<ChatRoom> = withAuthorizedSession { bearer, _ ->
+        val patch = mapOf<String, Any?>(
+            "status" to status.apiValue,
+            "updated_at" to nowIsoUtc()
+        )
+        val resp = api.updateChatRoom(bearer = bearer, idFilter = "eq.$roomId", patch = patch)
+        val updated = resp.body()?.firstOrNull()?.toDomain()
+        if (resp.isSuccessful && updated != null) AppResult.Success(updated)
+        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rest/chat_rooms"))
+    }
+
+    suspend fun assignChatRoomStaff(
+        roomId: String,
+        staff: UserProfile
+    ): AppResult<ChatRoom> = withAuthorizedSession { bearer, _ ->
+        val patch = mapOf<String, Any?>(
+            "assigned_staff_id" to staff.id,
+            "assigned_staff_name" to staff.displayName,
+            "updated_at" to nowIsoUtc()
+        )
+        val resp = api.updateChatRoom(bearer = bearer, idFilter = "eq.$roomId", patch = patch)
+        val updated = resp.body()?.firstOrNull()?.toDomain()
+        if (resp.isSuccessful && updated != null) AppResult.Success(updated)
+        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rest/chat_rooms"))
+    }
+
+    suspend fun fetchChatMessages(roomId: String): AppResult<List<ChatMessage>> = withAuthorizedSession { bearer, _ ->
+        val resp = api.getChatMessages(bearer = bearer, roomIdFilter = "eq.$roomId")
+        if (resp.isSuccessful) {
+            AppResult.Success(resp.body().orEmpty().map { it.toDomain() })
+        } else {
+            AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rest/chat_messages"))
+        }
+    }
+
+    suspend fun sendChatMessage(
+        profile: UserProfile,
+        roomId: String,
+        content: String,
+        isInternal: Boolean = false
+    ): AppResult<ChatMessage> = withAuthorizedSession { bearer, _ ->
+        val cleanContent = content.trim()
+        if (cleanContent.isBlank()) {
+            return@withAuthorizedSession AppResult.Error("Digite uma mensagem para enviar.")
+        }
+        val resp = api.sendChatMessage(
+            bearer = bearer,
+            body = CreateChatMessageDto(
+                roomId = roomId,
+                senderId = profile.id,
+                senderName = profile.displayName,
+                senderRole = profile.role.apiValue,
+                content = cleanContent.take(1500),
+                isInternal = isInternal
+            )
+        )
+        val created = resp.body()?.firstOrNull()?.toDomain()
+        if (resp.isSuccessful && created != null) AppResult.Success(created)
+        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rest/chat_messages"))
     }
 
     fun computeDashboardMetrics(

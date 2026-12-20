@@ -23,7 +23,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Engineering
@@ -33,7 +32,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -78,6 +76,8 @@ import com.example.domain.model.TicketStatus
 import com.example.domain.model.UserRole
 import com.example.domain.policy.RbacPolicy
 import com.example.presentation.HelpDeskUiState
+import com.example.presentation.chat.ChatComposerBar
+import com.example.presentation.chat.ChatMessageBubble
 import com.example.ui.theme.BrassGold
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.StatusCritical
@@ -450,7 +450,7 @@ fun TicketDetailScreen(
                         Tab(
                             selected = selectedTab == 0,
                             onClick = { selectedTab = 0 },
-                            text = { Text("Comentários (${uiState.selectedTicketComments.size})", fontWeight = FontWeight.SemiBold) }
+                            text = { Text("Chat (${uiState.selectedTicketComments.size})", fontWeight = FontWeight.SemiBold) }
                         )
                         Tab(
                             selected = selectedTab == 1,
@@ -462,66 +462,44 @@ fun TicketDetailScreen(
             }
 
             if (selectedTab == 0) {
-                if (RbacPolicy.canCommentOnTicket(profile)) {
+                if (uiState.selectedTicketComments.isEmpty()) {
                     item {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(
-                                    value = commentText,
-                                    onValueChange = { commentText = it },
-                                    placeholder = { Text("Adicionar comentário ao chamado...") },
-                                    modifier = Modifier.weight(1f).testTag("ticket_comment_input")
-                                )
-                                IconButton(
-                                    onClick = {
-                                        onAddComment(ticket.id, commentText, isInternalComment)
-                                        commentText = ""
-                                    },
-                                    enabled = commentText.isNotBlank(),
-                                    modifier = Modifier.testTag("ticket_comment_send_button")
-                                ) {
-                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Enviar comentário")
-                                }
-                            }
-                            if (RbacPolicy.canAttendTickets(profile)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(checked = isInternalComment, onCheckedChange = { isInternalComment = it })
-                                    Text("Nota interna visível apenas para equipe STI", style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                        }
+                        EmptyStatePanel(
+                            title = "Chat do chamado aberto",
+                            subtitle = "Envie mensagens abaixo para conversar em tempo real com a equipe STI sobre este chamado."
+                        )
+                    }
+                } else {
+                    items(uiState.selectedTicketComments, key = { it.id }) { comment ->
+                        ChatMessageBubble(
+                            senderName = comment.authorName,
+                            senderRole = comment.authorRole,
+                            content = comment.content,
+                            createdAt = comment.createdAt,
+                            isMine = comment.authorId == profile.id,
+                            isInternal = comment.isInternal
+                        )
                     }
                 }
 
-                items(uiState.selectedTicketComments, key = { it.id }) { comment ->
-                    val commentAccent = when {
-                        comment.isInternal -> StatusWaiting
-                        comment.authorRole != UserRole.USUARIO -> TechnicalCyan
-                        else -> MaterialTheme.colorScheme.primary
-                    }
-                    AccentStatusCard(
-                        accentColor = commentAccent,
-                        containerColor = if (comment.isInternal) StatusWaiting.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surface
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "${comment.authorName} (${comment.authorRole.label})",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            if (comment.isInternal) {
-                                StatusPill("Interno STI", StatusWaiting)
-                            }
-                        }
-                        Text(comment.content, style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            text = comment.createdAt.take(16).replace("T", " "),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                if (RbacPolicy.canCommentOnTicket(profile)) {
+                    item {
+                        ChatComposerBar(
+                            messageText = commentText,
+                            onMessageTextChange = { commentText = it },
+                            onSend = {
+                                onAddComment(ticket.id, commentText, isInternalComment)
+                                commentText = ""
+                            },
+                            isSending = uiState.isLoading,
+                            enabled = true,
+                            placeholder = "Enviar mensagem no chamado...",
+                            canToggleInternal = RbacPolicy.canAttendTickets(profile),
+                            isInternal = isInternalComment,
+                            onInternalChange = { isInternalComment = it },
+                            inputTestTag = "ticket_comment_input",
+                            sendButtonTestTag = "ticket_comment_send_button",
+                            applyWindowInsets = false
                         )
                     }
                 }

@@ -114,4 +114,16 @@ object RbacPolicy {
 
     fun canSendBroadcastNotification(actor: UserProfile?): Boolean =
         canAccessAdminPanel(actor)
+
+    fun canAccessChatHub(profile: UserProfile?): Boolean =
+        isOperational(profile)
+
+    fun canCreateSupportDeskChat(profile: UserProfile?): Boolean =
+        isOperational(profile) && profile!!.role != UserRole.CONSULTA
+
+    fun canAccessStiTeamChat(profile: UserProfile?): Boolean =
+        canAttendTickets(profile)
+
+    fun canSendChatMessage(profile: UserProfile?): Boolean =
+        isOperational(profile) && profile!!.role != UserRole.CONSULTA
 }

@@ -112,6 +112,7 @@ fun NotificationsScreen(
     onClearRead: () -> Unit,
     onRefresh: () -> Unit,
     onOpenTicket: (String) -> Unit,
+    onOpenChatRoom: (String) -> Unit = {},
     onOpenAdmin: () -> Unit,
     onOpenUpdateMode: () -> Unit,
     onSendAdminNotification: (
@@ -348,6 +349,7 @@ fun NotificationsScreen(
                                     NotificationDestination.AdminPanel -> onOpenAdmin()
                                     NotificationDestination.AppUpdate -> onOpenUpdateMode()
                                     is NotificationDestination.TicketDetail -> onOpenTicket(dest.ticketId)
+                                    is NotificationDestination.ChatRoom -> onOpenChatRoom(dest.roomId)
                                     NotificationDestination.NotificationsCenter,
                                     NotificationDestination.None -> Unit
                                 }
@@ -450,6 +452,7 @@ private fun NotificationItemCard(
                             NotificationDestination.AdminPanel -> "Abrir painel →"
                             NotificationDestination.AppUpdate -> "Modo de atualização →"
                             is NotificationDestination.TicketDetail -> "Abrir chamado →"
+                            is NotificationDestination.ChatRoom -> "Abrir chat →"
                             NotificationDestination.NotificationsCenter,
                             NotificationDestination.None -> ""
                         }

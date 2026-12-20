@@ -22,12 +22,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Notifications
@@ -92,6 +94,10 @@ import com.example.presentation.admin.AdminScreen
 import com.example.presentation.auth.AccountStatusGateScreen
 import com.example.presentation.auth.LoginScreen
 import com.example.presentation.auth.RegistrationScreen
+import com.example.presentation.chat.ChatHubScreen
+import com.example.presentation.chat.ChatRoomScreen
+import com.example.presentation.chat.CommunicationHubScreen
+import com.example.presentation.chat.CommunicationSegment
 import com.example.presentation.dashboard.DashboardScreen
 import com.example.presentation.dashboard.UserDashboardScreen
 import com.example.presentation.equipment.MyEquipmentScreen
@@ -110,6 +116,9 @@ import com.example.ui.theme.HelpDeskTheme
 object Routes {
     const val HOME = "home"
     const val TICKETS = "tickets"
+    const val CHATS = "chats"
+    const val COMMUNICATION = "communication"
+    const val CHAT_ROOM = "chat_room/{roomId}"
     const val INVENTORY = "inventory"
     const val MY_EQUIPMENT = "my_equipment"
     const val CREATE_TICKET = "create_ticket"
@@ -121,6 +130,7 @@ object Routes {
     const val MAINTENANCE = "maintenance"
 
     fun ticketDetail(id: String) = "ticket_detail/$id"
+    fun chatRoom(id: String) = "chat_room/$id"
 }
 
 private data class BottomDestination(
@@ -133,7 +143,8 @@ private data class BottomDestination(
 private val standardUserDestinations = listOf(
     BottomDestination(Routes.HOME, "Início", Icons.Filled.Home, Icons.Outlined.Home),
     BottomDestination(Routes.TICKETS, "Chamados", Icons.Filled.ConfirmationNumber, Icons.Outlined.ConfirmationNumber),
-    BottomDestination(Routes.NOTIFICATIONS, "Notificações", Icons.Filled.Notifications, Icons.Outlined.Notifications),
+    BottomDestination(Routes.CHATS, "Chats", Icons.Filled.Forum, Icons.Outlined.Forum),
+    BottomDestination(Routes.NOTIFICATIONS, "Alertas", Icons.Filled.Notifications, Icons.Outlined.Notifications),
     BottomDestination(Routes.PROFILE, "Perfil", Icons.Filled.Person, Icons.Outlined.Person)
 )
 
@@ -141,7 +152,7 @@ private val staffDestinations = listOf(
     BottomDestination(Routes.HOME, "Início", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
     BottomDestination(Routes.TICKETS, "Chamados", Icons.Filled.ConfirmationNumber, Icons.Outlined.ConfirmationNumber),
     BottomDestination(Routes.INVENTORY, "Inventário", Icons.Filled.Inventory2, Icons.Outlined.Inventory2),
-    BottomDestination(Routes.NOTIFICATIONS, "Alertas", Icons.Filled.Notifications, Icons.Outlined.Notifications),
+    BottomDestination(Routes.COMMUNICATION, "Central", Icons.Filled.Forum, Icons.Outlined.Forum),
     BottomDestination(Routes.PROFILE, "Perfil", Icons.Filled.Person, Icons.Outlined.Person)
 )
 
@@ -300,6 +311,7 @@ private fun AuthenticatedShell(
     val showMainChrome = currentRoute in destinations.map { it.route }
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingTicketFilter by remember { mutableStateOf<TicketFilterBucket?>(null) }
+    var selectedCommunicationSegment by remember { mutableStateOf(CommunicationSegment.CHATS) }
 
     val context = LocalContext.current
     val notifPermissionLauncher = rememberLauncherForActivityResult(
@@ -356,6 +368,11 @@ private fun AuthenticatedShell(
                     launchSingleTop = true
                 }
             }
+            is NotificationDestination.ChatRoom -> {
+                navController.navigate(Routes.chatRoom(dest.roomId)) {
+                    launchSingleTop = true
+                }
+            }
             NotificationDestination.AdminPanel -> {
                 if (RbacPolicy.canAccessAdminPanel(currentProfile)) {
                     navController.navigate(Routes.ADMIN) { launchSingleTop = true }
@@ -367,10 +384,22 @@ private fun AuthenticatedShell(
                 viewModel.enterUpdateMode()
             }
             NotificationDestination.NotificationsCenter -> {
-                navigateTopLevel(Routes.NOTIFICATIONS)
+                if (isStandardUser) {
+                    navigateTopLevel(Routes.NOTIFICATIONS)
+                } else {
+                    selectedCommunicationSegment = CommunicationSegment.ALERTS
+                    navigateTopLevel(Routes.COMMUNICATION)
+                }
             }
             NotificationDestination.None -> Unit
         }
+    }
+
+    fun badgeCountFor(route: String): Int = when (route) {
+        Routes.NOTIFICATIONS -> uiState.unreadNotificationsCount
+        Routes.CHATS -> uiState.unreadChatNotificationsCount + uiState.openSupportDeskChatsCount
+        Routes.COMMUNICATION -> uiState.unreadNotificationsCount + uiState.openSupportDeskChatsCount
+        else -> 0
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -405,7 +434,7 @@ private fun AuthenticatedShell(
                                         DestinationIcon(
                                             dest = dest,
                                             selected = selected,
-                                            unreadCount = if (dest.route == Routes.NOTIFICATIONS) uiState.unreadNotificationsCount else 0
+                                            unreadCount = badgeCountFor(dest.route)
                                         )
                                     },
                                     label = {
@@ -448,7 +477,7 @@ private fun AuthenticatedShell(
                                     DestinationIcon(
                                         dest = dest,
                                         selected = selected,
-                                        unreadCount = if (dest.route == Routes.NOTIFICATIONS) uiState.unreadNotificationsCount else 0
+                                        unreadCount = badgeCountFor(dest.route)
                                     )
                                 },
                                 label = {
@@ -485,6 +514,7 @@ private fun AuthenticatedShell(
                                 onOpenTicketDetail = { navController.navigate(Routes.ticketDetail(it)) },
                                 onOpenMyEquipment = { navController.navigate(Routes.MY_EQUIPMENT) },
                                 onOpenProfile = { navigateTopLevel(Routes.PROFILE) },
+                                onOpenChats = { navigateTopLevel(Routes.CHATS) },
                                 onEnterUpdateMode = viewModel::enterUpdateMode
                             )
                         } else {
@@ -495,9 +525,73 @@ private fun AuthenticatedShell(
                                 onOpenAdmin = { navController.navigate(Routes.ADMIN) },
                                 onOpenReports = { navController.navigate(Routes.REPORTS) },
                                 onOpenMaintenance = { navController.navigate(Routes.MAINTENANCE) },
+                                onOpenChats = {
+                                    selectedCommunicationSegment = CommunicationSegment.CHATS
+                                    navigateTopLevel(Routes.COMMUNICATION)
+                                },
+                                onOpenStiTeamChat = {
+                                    viewModel.openDefaultStiTeamRoom { room ->
+                                        navController.navigate(Routes.chatRoom(room.id))
+                                    }
+                                },
                                 onEnterUpdateMode = viewModel::enterUpdateMode
                             )
                         }
+                    }
+                    composable(Routes.CHATS) {
+                        ChatHubScreen(
+                            uiState = uiState,
+                            onRefresh = { viewModel.refreshOperationalData(silent = false) },
+                            onOpenChatRoom = { roomId -> navController.navigate(Routes.chatRoom(roomId)) },
+                            onOpenTicketChat = { ticketId -> navController.navigate(Routes.ticketDetail(ticketId)) },
+                            onOpenDefaultStiTeamRoom = {
+                                viewModel.openDefaultStiTeamRoom { room ->
+                                    navController.navigate(Routes.chatRoom(room.id))
+                                }
+                            },
+                            onCreateSupportDeskChat = viewModel::createSupportDeskChat,
+                            onCreateStiTeamChat = viewModel::createStiTeamChat
+                        )
+                    }
+                    composable(Routes.COMMUNICATION) {
+                        CommunicationHubScreen(
+                            uiState = uiState,
+                            selectedSegment = selectedCommunicationSegment,
+                            onSelectSegment = { selectedCommunicationSegment = it },
+                            onRefresh = { viewModel.refreshOperationalData(silent = false) },
+                            onOpenChatRoom = { roomId -> navController.navigate(Routes.chatRoom(roomId)) },
+                            onOpenTicket = { ticketId -> navController.navigate(Routes.ticketDetail(ticketId)) },
+                            onOpenDefaultStiTeamRoom = {
+                                viewModel.openDefaultStiTeamRoom { room ->
+                                    navController.navigate(Routes.chatRoom(room.id))
+                                }
+                            },
+                            onCreateSupportDeskChat = viewModel::createSupportDeskChat,
+                            onCreateStiTeamChat = viewModel::createStiTeamChat,
+                            onMarkNotificationRead = viewModel::markNotificationRead,
+                            onMarkAllNotificationsRead = viewModel::markAllNotificationsRead,
+                            onClearReadNotifications = viewModel::clearReadNotifications,
+                            onOpenAdmin = {
+                                if (RbacPolicy.canAccessAdminPanel(profile)) {
+                                    navController.navigate(Routes.ADMIN)
+                                }
+                            },
+                            onOpenUpdateMode = viewModel::enterUpdateMode,
+                            onSendAdminNotification = viewModel::sendAdminNotification
+                        )
+                    }
+                    composable(Routes.CHAT_ROOM) { entry ->
+                        val roomId = entry.arguments?.getString("roomId").orEmpty()
+                        ChatRoomScreen(
+                            roomId = roomId,
+                            uiState = uiState,
+                            onLoadRoom = viewModel::loadChatRoom,
+                            onClearRoom = viewModel::clearSelectedChatRoom,
+                            onSendMessage = viewModel::sendChatMessage,
+                            onToggleStatus = viewModel::toggleChatRoomStatus,
+                            onAssignToMe = viewModel::assignChatRoomToMe,
+                            onBack = { navController.popBackStack() }
+                        )
                     }
                     composable(Routes.TICKETS) {
                         TicketsListScreen(
@@ -563,6 +657,7 @@ private fun AuthenticatedShell(
                             onClearRead = viewModel::clearReadNotifications,
                             onRefresh = { viewModel.refreshOperationalData(silent = false) },
                             onOpenTicket = { navController.navigate(Routes.ticketDetail(it)) },
+                            onOpenChatRoom = { roomId -> navController.navigate(Routes.chatRoom(roomId)) },
                             onOpenAdmin = {
                                 if (RbacPolicy.canAccessAdminPanel(profile)) {
                                     navController.navigate(Routes.ADMIN)

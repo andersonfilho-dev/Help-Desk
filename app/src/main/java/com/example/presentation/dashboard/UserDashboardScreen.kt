@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ConfirmationNumber
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Person
@@ -40,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -132,6 +134,7 @@ fun UserDashboardScreen(
     onOpenTicketDetail: (String) -> Unit,
     onOpenMyEquipment: () -> Unit,
     onOpenProfile: () -> Unit,
+    onOpenChats: () -> Unit = {},
     onEnterUpdateMode: () -> Unit
 ) {
     val profile = uiState.currentProfile ?: return
@@ -295,6 +298,29 @@ fun UserDashboardScreen(
                                 text = "ABRIR NOVO CHAMADO",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = onOpenChats,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, TechnicalCyan.copy(alpha = 0.65f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("user_dashboard_open_chat_button")
+                        ) {
+                            Icon(Icons.Filled.Forum, contentDescription = null, tint = TechnicalCyan, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (uiState.openSupportDeskChatsCount > 0) {
+                                    "CHATS & PLANTÃO STI (${uiState.openSupportDeskChatsCount})"
+                                } else {
+                                    "FALAR COM O PLANTÃO STI"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
