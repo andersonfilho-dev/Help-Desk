@@ -213,7 +213,7 @@ class HelpDeskRepository(
             "migratedEmailHash" to emailHash,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
-        ).filterValues { it != null } as Map<String, Any>
+        ).toFirestoreFields()
 
         val batch = db.batch()
         batch.set(db.collection("profiles").document(uid), profileData)
@@ -362,7 +362,7 @@ class HelpDeskRepository(
             "status" to initialStatus.apiValue,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
-        ).filterValues { it != null } as Map<String, Any>
+        ).toFirestoreFields()
 
         try {
             db.collection("profiles").document(uid).set(profileData).await()
@@ -447,7 +447,7 @@ class HelpDeskRepository(
                 "appVersion" to meta.appVersion,
                 "fcmToken" to fcmToken?.takeIf { it.isNotBlank() },
                 "lastSeenAt" to FieldValue.serverTimestamp()
-            ).filterValues { it != null } as Map<String, Any>
+            ).toFirestoreFields()
             ref.update(patch).await()
         } else {
             val payload = mutableMapOf<String, Any?>(
@@ -462,7 +462,7 @@ class HelpDeskRepository(
                 "revoked" to false,
                 "firstRegisteredAt" to FieldValue.serverTimestamp(),
                 "lastSeenAt" to FieldValue.serverTimestamp()
-            ).filterValues { it != null } as Map<String, Any>
+            ).toFirestoreFields()
             ref.set(payload).await()
         }
     }
@@ -662,6 +662,20 @@ class HelpDeskRepository(
         awaitClose { reg.remove() }
     }
 
+    fun observeAppReleases(): Flow<List<AppRelease>> = callbackFlow {
+        val reg = db.collection("app_releases").addSnapshotListener { snap, error ->
+            if (error != null) {
+                FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "app_releases", auth)
+                return@addSnapshotListener
+            }
+            val list = snap?.documents.orEmpty()
+                .mapNotNull { FirestoreMappers.snapshotToAppRelease(it) }
+                .sortedByDescending { it.versionCode }
+            trySend(list)
+        }
+        awaitClose { reg.remove() }
+    }
+
     // --- CATALOGS ---
     suspend fun fetchSectorsCatalog(): List<SectorOption> = withContext(Dispatchers.IO) {
         val fallback = InstitutionalSector.entries.map {
@@ -808,7 +822,7 @@ class HelpDeskRepository(
             "queueScore" to queueScore,
             "openedAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
-        ).filterValues { it != null } as Map<String, Any>
+        ).toFirestoreFields()
 
         try {
             ticketRef.set(payload).await()
@@ -893,7 +907,7 @@ class HelpDeskRepository(
         }
 
         try {
-            ticketRef.update(patch.filterValues { it != null } as Map<String, Any>).await()
+            ticketRef.update(patch.toFirestoreFields()).await()
             runCatching {
                 ticketRef.collection("history").document().set(
                     mapOf(
@@ -1229,7 +1243,7 @@ class HelpDeskRepository(
             "notes" to notes.trim().ifBlank { null },
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
-        ).filterValues { it != null } as Map<String, Any>
+        ).toFirestoreFields()
 
         try {
             ref.set(payload).await()
@@ -1322,7 +1336,7 @@ class HelpDeskRepository(
             "observations" to observations.trim().ifBlank { null },
             "result" to result.trim().ifBlank { null },
             "performedAt" to FieldValue.serverTimestamp()
-        ).filterValues { it != null } as Map<String, Any>
+        ).toFirestoreFields()
 
         try {
             ref.set(payload).await()
@@ -1506,7 +1520,7 @@ class HelpDeskRepository(
             "read" to false,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
-        ).filterValues { it != null } as Map<String, Any>
+        ).toFirestoreFields()
         db.collection("notifications").document().set(payload).await()
     }
 
@@ -1803,6 +1817,7 @@ class HelpDeskRepository(
             val snap = db.collection("app_releases").get().await()
             val latest = snap.documents
                 .mapNotNull { FirestoreMappers.snapshotToAppRelease(it) }
+                .filter { it.isPublished }
                 .maxByOrNull { it.versionCode }
             AppResult.Success(latest)
         } catch (e: Exception) {
@@ -1818,8 +1833,9 @@ class HelpDeskRepository(
         downloadUrl: String,
         releaseNotes: String,
         isMandatory: Boolean,
-        sha256Checksum: String? = null
-    ): AppResult<Unit> = withContext(Dispatchers.IO) {
+        sha256Checksum: String? = null,
+        publishImmediately: Boolean = true
+    ): AppResult<Int> = withContext(Dispatchers.IO) {
         if (!RbacPolicy.canAccessAdminPanel(actor)) {
             return@withContext AppResult.Error("Apenas Administradores podem publicar atualizações.")
         }
@@ -1827,27 +1843,87 @@ class HelpDeskRepository(
         if (!AppUpdatePolicy.isSafeDownloadUrl(cleanUrl)) {
             return@withContext AppResult.Error("Informe um link HTTPS válido para o APK.")
         }
+        val cleanVersionName = versionName.trim()
+        val cleanNotes = releaseNotes.trim().take(1000)
         val ref = db.collection("app_releases").document("v_$versionCode")
         val payload = mutableMapOf<String, Any?>(
             "versionCode" to versionCode,
-            "versionName" to versionName.trim(),
+            "versionName" to cleanVersionName,
             "downloadUrl" to cleanUrl,
-            "releaseNotes" to releaseNotes.trim().take(1000).ifBlank { null },
+            "releaseNotes" to cleanNotes.ifBlank { null },
             "mandatory" to isMandatory,
+            "published" to publishImmediately,
             "sha256Checksum" to sha256Checksum?.trim()?.ifBlank { null },
             "publishedAt" to FieldValue.serverTimestamp()
-        ).filterValues { it != null } as Map<String, Any>
+        ).toFirestoreFields()
 
         try {
             ref.set(payload).await()
+
+            var notifiedCount = 0
+            if (publishImmediately) {
+                val profilesSnap = db.collection("profiles")
+                    .whereEqualTo("status", AccountStatus.APROVADO.apiValue)
+                    .get()
+                    .await()
+                val recipients = profilesSnap.documents
+                    .mapNotNull { FirestoreMappers.snapshotToProfile(it) }
+                    .filter { it.id != actor.id }
+
+                val notifTitle = if (isMandatory) {
+                    "Atualização obrigatória v$cleanVersionName disponível"
+                } else {
+                    "Nova versão v$cleanVersionName do Help Desk disponível"
+                }
+                val notifMessage = buildString {
+                    append("Versão v$cleanVersionName (build $versionCode)")
+                    if (isMandatory) {
+                        append(" — atualização obrigatória para continuar utilizando o app.")
+                    } else {
+                        append(" já disponível. Toque para atualizar quando desejar.")
+                    }
+                    if (cleanNotes.isNotBlank()) {
+                        append(" Novidades: ")
+                        append(cleanNotes.take(260))
+                    }
+                }.take(600)
+
+                recipients.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { dest ->
+                        val notifRef = db.collection("notifications").document()
+                        batch.set(
+                            notifRef,
+                            mutableMapOf<String, Any?>(
+                                "userId" to dest.id,
+                                "userEmail" to dest.email.takeIf { it.isNotBlank() },
+                                "title" to notifTitle.take(140),
+                                "message" to notifMessage,
+                                "eventType" to "APP_UPDATE",
+                                "referenceId" to ref.id,
+                                "read" to false,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            ).toFirestoreFields()
+                        )
+                    }
+                    batch.commit().await()
+                }
+                notifiedCount = recipients.size
+            }
+
             appendAuditLog(
                 actor,
-                "PUBLISH_RELEASE",
+                if (publishImmediately) "PUBLISH_RELEASE" else "STAGE_RELEASE",
                 "app_releases",
                 ref.id,
-                "Versão v$versionName (build $versionCode) publicada"
+                if (publishImmediately) {
+                    "Versão v$cleanVersionName (build $versionCode) publicada para $notifiedCount usuário(s)"
+                } else {
+                    "Rascunho v$cleanVersionName (build $versionCode) salvo aguardando publicação"
+                }
             )
-            AppResult.Success(Unit)
+            AppResult.Success(notifiedCount)
         } catch (e: Exception) {
             FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, "app_releases", auth)
             AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.CREATE))
@@ -1979,7 +2055,7 @@ class HelpDeskRepository(
             "messageCount" to 0,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
-        ).filterValues { it != null } as Map<String, Any>
+        ).toFirestoreFields()
 
         try {
             ref.set(payload).await()
@@ -2155,7 +2231,7 @@ class HelpDeskRepository(
             "entityId" to entityId?.takeIf { it.isNotBlank() },
             "details" to details.take(1000),
             "createdAt" to FieldValue.serverTimestamp()
-        ).filterValues { it != null } as Map<String, Any>
+        ).toFirestoreFields()
         runCatching {
             db.collection("audit_logs").document().set(payload).await()
         }
@@ -2199,6 +2275,13 @@ class HelpDeskRepository(
                 .eachCount()
         )
     }
+
+    private fun Map<String, Any?>.toFirestoreFields(): Map<String, Any> =
+        buildMap(size) {
+            for ((key, value) in this@toFirestoreFields) {
+                if (value != null) put(key, value)
+            }
+        }
 
     companion object {
         const val BOOTSTRAP_SUPERADMIN_EMAIL = "anderbloxbr@gmail.com"

@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.core.format.DateFormatters
 import com.example.domain.model.Ticket
 import com.example.domain.model.TicketHistoryEntry
 import com.example.domain.model.TicketStatus
@@ -323,7 +324,7 @@ fun TicketTimelineCard(
                             )
                             if (!step.timestamp.isNullOrBlank()) {
                                 Text(
-                                    text = step.timestamp.take(16).replace("T", " "),
+                                    text = DateFormatters.formatDateTime(step.timestamp),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (step.state == TimelineStepState.CURRENT) StatusInProgress else MaterialTheme.colorScheme.onSurfaceVariant
                                 )

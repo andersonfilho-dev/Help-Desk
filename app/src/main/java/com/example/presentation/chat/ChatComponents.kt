@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.designsystem.StatusPill
+import com.example.core.format.DateFormatters
 import com.example.domain.model.UserRole
 import com.example.ui.theme.BrassGold
 import com.example.ui.theme.StatusWaiting
@@ -264,12 +265,5 @@ fun ChatComposerBar(
     }
 }
 
-private fun formatChatTime(iso: String): String {
-    val clean = iso.trim()
-    if (clean.length >= 16 && clean.contains("T")) {
-        val datePart = clean.substring(5, 10).replace("-", "/")
-        val timePart = clean.substring(11, 16)
-        return "$datePart $timePart"
-    }
-    return clean.take(16)
-}
+private fun formatChatTime(iso: String): String =
+    DateFormatters.formatRelative(iso, fallback = "")

@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Assessment
@@ -33,9 +34,11 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Publish
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -44,9 +47,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,9 +71,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
+import com.example.domain.model.AppUpdatePolicy
 import com.example.core.designsystem.AccentStatusCard
 import com.example.core.designsystem.ConnectivityBanner
 import com.example.core.designsystem.ErrorRetryCard
@@ -95,10 +109,23 @@ fun DashboardScreen(
     onOpenMaintenance: () -> Unit,
     onOpenChats: () -> Unit = {},
     onOpenStiTeamChat: () -> Unit = {},
-    onEnterUpdateMode: () -> Unit
+    onEnterUpdateMode: () -> Unit,
+    onDismissOptionalUpdate: () -> Unit = {},
+    onDismissAdminCandidate: () -> Unit = {},
+    onPublishAppRelease: (
+        versionCode: Int,
+        versionName: String,
+        downloadUrl: String,
+        releaseNotes: String,
+        isMandatory: Boolean,
+        sha256Checksum: String?,
+        publishImmediately: Boolean,
+        onSuccess: () -> Unit
+    ) -> Unit = { _, _, _, _, _, _, _, _ -> }
 ) {
     val profile = uiState.currentProfile ?: return
     val metrics = uiState.metrics
+    var showQuickPublishDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -209,12 +236,24 @@ fun DashboardScreen(
             ConnectivityBanner(isOnline = uiState.isOnline, realtimeStatus = uiState.realtimeStatus)
         }
 
+        if (uiState.showAdminCandidateBanner) {
+            item {
+                AdminNewVersionAlertCard(
+                    latestPublished = uiState.latestRelease,
+                    pendingDraft = uiState.pendingDraftRelease,
+                    onPublishNow = { showQuickPublishDialog = true },
+                    onDismiss = onDismissAdminCandidate
+                )
+            }
+        }
+
         val pendingRelease = uiState.latestRelease
-        if (uiState.hasAvailableUpdate && pendingRelease != null) {
+        if (pendingRelease != null && (uiState.showOptionalUpdateBanner || (uiState.hasAvailableUpdate && pendingRelease.isMandatory))) {
             item {
                 UpdateAvailableBannerCard(
                     release = pendingRelease,
-                    onEnterUpdateMode = onEnterUpdateMode
+                    onEnterUpdateMode = onEnterUpdateMode,
+                    onDismissOptional = onDismissOptionalUpdate
                 )
             }
         }
@@ -383,12 +422,206 @@ fun DashboardScreen(
             }
         }
     }
+    if (showQuickPublishDialog) {
+        val draft = uiState.pendingDraftRelease
+        val initialCode = draft?.versionCode ?: BuildConfig.VERSION_CODE
+        val initialName = draft?.versionName ?: BuildConfig.VERSION_NAME
+        val initialUrl = draft?.downloadUrl ?: uiState.latestRelease?.downloadUrl.orEmpty()
+        val initialNotes = draft?.releaseNotes.orEmpty()
+        val initialMandatory = draft?.isMandatory ?: false
+        val initialSha = draft?.sha256Checksum.orEmpty()
+
+        var versionCodeText by remember(initialCode) { mutableStateOf(initialCode.toString()) }
+        var versionNameText by remember(initialName) { mutableStateOf(initialName) }
+        var downloadUrlText by remember(initialUrl) { mutableStateOf(initialUrl) }
+        var releaseNotesText by remember(initialNotes) { mutableStateOf(initialNotes) }
+        var sha256Text by remember(initialSha) { mutableStateOf(initialSha) }
+        var isMandatory by remember(initialMandatory) { mutableStateOf(initialMandatory) }
+
+        val parsedCode = versionCodeText.toIntOrNull() ?: 0
+        val cleanSha = sha256Text.trim()
+        val shaValid = cleanSha.isEmpty() || (cleanSha.length == 64 && cleanSha.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' })
+        val canSubmit = !uiState.isLoading &&
+            parsedCode > 0 &&
+            versionNameText.trim().isNotEmpty() &&
+            AppUpdatePolicy.isSafeDownloadUrl(downloadUrlText) &&
+            shaValid
+
+        AlertDialog(
+            onDismissRequest = { showQuickPublishDialog = false },
+            title = { Text("Publicar Atualização para Todos", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Ao publicar, todos os aparelhos conectados serão notificados em tempo real.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = versionCodeText,
+                            onValueChange = { versionCodeText = it.filter { ch -> ch.isDigit() }.take(6) },
+                            label = { Text("Build #") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = versionNameText,
+                            onValueChange = { versionNameText = it.take(24) },
+                            label = { Text("Versão") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1.3f)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = downloadUrlText,
+                        onValueChange = { downloadUrlText = it.take(500) },
+                        label = { Text("Link HTTPS do APK *") },
+                        placeholder = { Text("https://...") },
+                        singleLine = true,
+                        isError = downloadUrlText.isNotBlank() && !AppUpdatePolicy.isSafeDownloadUrl(downloadUrlText),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = sha256Text,
+                        onValueChange = { sha256Text = it.filter { ch -> !ch.isWhitespace() }.take(64) },
+                        label = { Text("SHA-256 (opcional)") },
+                        singleLine = true,
+                        isError = !shaValid,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = releaseNotesText,
+                        onValueChange = { releaseNotesText = it.take(400) },
+                        label = { Text("Novidades") },
+                        minLines = 2,
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Atualização obrigatória", style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = isMandatory, onCheckedChange = { isMandatory = it })
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onPublishAppRelease(
+                            parsedCode,
+                            versionNameText.trim(),
+                            downloadUrlText.trim(),
+                            releaseNotesText.trim(),
+                            isMandatory,
+                            cleanSha.lowercase().ifBlank { null },
+                            true
+                        ) {
+                            showQuickPublishDialog = false
+                        }
+                    },
+                    enabled = canSubmit
+                ) {
+                    Text("Publicar e Notificar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showQuickPublishDialog = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun AdminNewVersionAlertCard(
+    latestPublished: AppRelease?,
+    pendingDraft: AppRelease?,
+    onPublishNow: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val isDraft = pendingDraft != null && !pendingDraft.isPublished
+    val targetVersionName = pendingDraft?.versionName ?: BuildConfig.VERSION_NAME
+    val targetVersionCode = pendingDraft?.versionCode ?: BuildConfig.VERSION_CODE
+    val serverLabel = latestPublished?.let { "v${it.versionName} (build ${it.versionCode})" } ?: "nenhuma publicada"
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("admin_new_version_alert_card"),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = TechnicalCyan.copy(alpha = 0.14f)),
+        border = BorderStroke(1.5.dp, TechnicalCyan.copy(alpha = 0.7f))
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Publish,
+                    contentDescription = null,
+                    tint = TechnicalCyan,
+                    modifier = Modifier.size(28.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isDraft) {
+                            "Versão v$targetVersionName aguardando publicação"
+                        } else {
+                            "Versão mais avançada detectada • v$targetVersionName (#$targetVersionCode)"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Última no servidor: $serverLabel. Deseja publicar e notificar todos os aparelhos conectados?",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onPublishNow,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("admin_candidate_publish_button")
+                ) {
+                    Text("Publicar agora", fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("admin_candidate_dismiss_button")
+                ) {
+                    Text("Agora não")
+                }
+            }
+        }
+    }
 }
 
 @Composable
 private fun UpdateAvailableBannerCard(
     release: AppRelease,
-    onEnterUpdateMode: () -> Unit
+    onEnterUpdateMode: () -> Unit,
+    onDismissOptional: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -427,21 +660,37 @@ private fun UpdateAvailableBannerCard(
                     )
                 }
             }
-            Button(
-                onClick = onEnterUpdateMode,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = BrassGold,
-                    contentColor = NavyDeep
-                ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("dashboard_enter_update_mode_button")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Entrar no Modo de Atualização", fontWeight = FontWeight.Bold)
+                Button(
+                    onClick = onEnterUpdateMode,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = BrassGold,
+                        contentColor = NavyDeep
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("dashboard_enter_update_mode_button")
+                ) {
+                    Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Atualizar", fontWeight = FontWeight.Bold)
+                }
+                if (!release.isMandatory) {
+                    OutlinedButton(
+                        onClick = onDismissOptional,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("dashboard_dismiss_optional_update_button")
+                    ) {
+                        Text("Agora não")
+                    }
+                }
             }
         }
     }

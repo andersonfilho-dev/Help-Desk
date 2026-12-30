@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -60,6 +61,7 @@ import com.example.core.designsystem.IconBadge
 import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.assetStatusColor
 import com.example.core.designsystem.ticketStatusColor
+import com.example.core.format.DateFormatters
 import com.example.domain.model.Asset
 import com.example.domain.model.MaintenanceRecord
 import com.example.domain.model.Ticket
@@ -120,6 +122,7 @@ fun MyEquipmentScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0.dp),
         topBar = {
             TopAppBar(
                 title = {
@@ -398,7 +401,7 @@ private fun ReadOnlyAssetDetailDialog(
                             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text("${record.type.apiValue} · ${record.status.apiValue}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                                 Text(record.description, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(record.performedAt.take(10), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(DateFormatters.formatShortDate(record.performedAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

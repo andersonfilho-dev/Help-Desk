@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -64,6 +65,7 @@ import com.example.core.designsystem.IconBadge
 import com.example.core.designsystem.InstitutionalHeaderBand
 import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.assetStatusColor
+import com.example.core.format.DateFormatters
 import com.example.domain.model.Asset
 import com.example.domain.model.AssetCondition
 import com.example.domain.model.AssetStatus
@@ -109,6 +111,7 @@ fun InventoryScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0.dp),
         floatingActionButton = {
             if (canManage) {
                 FloatingActionButton(
@@ -486,6 +489,7 @@ fun MaintenanceListScreen(
     onBack: () -> Unit
 ) {
     Scaffold(
+        contentWindowInsets = WindowInsets(0.dp),
         topBar = {
             TopAppBar(
                 title = { Text("Gestão de Manutenção") },
@@ -532,7 +536,7 @@ fun MaintenanceListScreen(
                         }
                         Text(rec.description, style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            text = "Técnico: ${rec.technicianName} • ${rec.performedAt.take(16).replace("T", " ")}",
+                            text = "Técnico: ${rec.technicianName} • ${DateFormatters.formatDateTime(rec.performedAt)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

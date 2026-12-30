@@ -5,6 +5,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -14,10 +17,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ConfirmationNumber
@@ -187,7 +194,10 @@ fun HelpDeskApp(viewModel: HelpDeskViewModel = viewModel()) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Brush.verticalGradient(listOf(NavyHeroTop, NavyDeep, NavyHeroBottom))),
+                        .background(Brush.verticalGradient(listOf(NavyHeroTop, NavyDeep, NavyHeroBottom)))
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(24.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
@@ -394,6 +404,7 @@ private fun AuthenticatedShell(
         val useRail = maxWidth >= 600.dp
 
         Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 if (showMainChrome && !useRail) {
@@ -447,7 +458,24 @@ private fun AuthenticatedShell(
             ) {
                 if (showMainChrome && useRail) {
                     NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        header = {
+                            Surface(
+                                shape = CircleShape,
+                                color = NavyHeroTop,
+                                border = BorderStroke(1.5.dp, BrassGold.copy(alpha = 0.7f)),
+                                modifier = Modifier.padding(top = 8.dp, bottom = 6.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.img_launcher_emblem_1797359976982),
+                                    contentDescription = "HELP DESK 4º DSup",
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape),
+                                    contentScale = ContentScale.Crop
+                                )
+                            }
+                        }
                     ) {
                         destinations.forEach { dest ->
                             val selected = currentRoute == dest.route
@@ -487,6 +515,10 @@ private fun AuthenticatedShell(
                 NavHost(
                     navController = navController,
                     startDestination = Routes.HOME,
+                    enterTransition = { fadeIn(animationSpec = tween(200)) },
+                    exitTransition = { fadeOut(animationSpec = tween(160)) },
+                    popEnterTransition = { fadeIn(animationSpec = tween(200)) },
+                    popExitTransition = { fadeOut(animationSpec = tween(160)) },
                     modifier = Modifier.weight(1f)
                 ) {
                     composable(Routes.HOME) {
@@ -503,7 +535,8 @@ private fun AuthenticatedShell(
                                 onOpenMyEquipment = { navController.navigate(Routes.MY_EQUIPMENT) },
                                 onOpenProfile = { navigateTopLevel(Routes.PROFILE) },
                                 onOpenChats = { navigateTopLevel(Routes.CHATS) },
-                                onEnterUpdateMode = viewModel::enterUpdateMode
+                                onEnterUpdateMode = viewModel::enterUpdateMode,
+                                onDismissOptionalUpdate = viewModel::dismissOptionalUpdateBanner
                             )
                         } else {
                             DashboardScreen(
@@ -522,7 +555,10 @@ private fun AuthenticatedShell(
                                         navController.navigate(Routes.chatRoom(room.id))
                                     }
                                 },
-                                onEnterUpdateMode = viewModel::enterUpdateMode
+                                onEnterUpdateMode = viewModel::enterUpdateMode,
+                                onDismissOptionalUpdate = viewModel::dismissOptionalUpdateBanner,
+                                onDismissAdminCandidate = viewModel::dismissAdminCandidateBanner,
+                                onPublishAppRelease = viewModel::publishAppRelease
                             )
                         }
                     }

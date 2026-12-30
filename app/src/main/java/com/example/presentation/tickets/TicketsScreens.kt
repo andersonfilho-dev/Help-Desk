@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -46,6 +47,7 @@ import com.example.core.designsystem.InstitutionalHeaderBand
 import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.ticketPriorityColor
 import com.example.core.designsystem.ticketStatusColor
+import com.example.core.format.DateFormatters
 import com.example.domain.model.Ticket
 import com.example.domain.model.TicketPriority
 import com.example.domain.model.TicketStatus
@@ -119,6 +121,7 @@ fun TicketsListScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0.dp),
         floatingActionButton = {
             if (RbacPolicy.canCreateTicket(profile)) {
                 FloatingActionButton(
@@ -201,15 +204,30 @@ fun TicketsListScreen(
             }
 
             if (filtered.isEmpty()) {
+                val hasActiveFilters = selectedBucket != TicketFilterBucket.ALL ||
+                    selectedPriority != null ||
+                    searchQuery.isNotBlank()
                 EmptyStatePanel(
                     title = "Nenhum chamado encontrado",
-                    subtitle = if (selectedBucket == TicketFilterBucket.ALL && searchQuery.isBlank()) {
+                    subtitle = if (!hasActiveFilters) {
                         "Você ainda não possui chamados registrados. Abra um novo chamado para a equipe STI."
                     } else {
                         "Nenhum chamado corresponde aos filtros selecionados."
                     },
-                    actionLabel = if (RbacPolicy.canCreateTicket(profile)) "Abrir Novo Chamado" else null,
-                    onAction = if (RbacPolicy.canCreateTicket(profile)) onOpenCreateWizard else null
+                    actionLabel = when {
+                        hasActiveFilters -> "Limpar filtros"
+                        RbacPolicy.canCreateTicket(profile) -> "Abrir Novo Chamado"
+                        else -> null
+                    },
+                    onAction = when {
+                        hasActiveFilters -> ({
+                            searchQuery = ""
+                            selectedBucket = TicketFilterBucket.ALL
+                            selectedPriority = null
+                        })
+                        RbacPolicy.canCreateTicket(profile) -> onOpenCreateWizard
+                        else -> null
+                    }
                 )
             } else {
                 LazyColumn(
@@ -307,7 +325,7 @@ private fun TicketListCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Aberto: ${ticket.openedAt.take(10)} · Atualizado: ${ticket.updatedAt.take(10)}",
+                    text = "Aberto: ${DateFormatters.formatShortDate(ticket.openedAt)} · Atualizado: ${DateFormatters.formatRelative(ticket.updatedAt)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

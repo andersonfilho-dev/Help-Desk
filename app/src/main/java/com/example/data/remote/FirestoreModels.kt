@@ -436,6 +436,7 @@ object FirestoreMappers {
             downloadUrl = (data["downloadUrl"] as? String).orEmpty(),
             releaseNotes = (data["releaseNotes"] as? String).orEmpty(),
             isMandatory = (data["mandatory"] as? Boolean) == true,
+            isPublished = (data["published"] as? Boolean) ?: true,
             sha256Checksum = (data["sha256Checksum"] as? String)?.takeIf { it.isNotBlank() },
             publishedAt = FirestoreTime.formatEstimate(snapshot, "publishedAt")
         )

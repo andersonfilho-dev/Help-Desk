@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -59,7 +61,6 @@ import com.example.ui.theme.BrassGold
 import com.example.ui.theme.StatusResolved
 import com.example.ui.theme.StatusWaiting
 import com.example.ui.theme.TechnicalCyan
-import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,10 +86,6 @@ fun ChatRoomScreen(
 
     LaunchedEffect(roomId) {
         onLoadRoom(roomId, false)
-        while (true) {
-            delay(8_000)
-            onLoadRoom(roomId, true)
-        }
     }
 
     DisposableEffect(roomId) {
@@ -105,6 +102,7 @@ fun ChatRoomScreen(
     val canSend = RbacPolicy.canSendChatMessage(profile) && isRoomOpen
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0.dp),
         topBar = {
             TopAppBar(
                 title = {
@@ -176,6 +174,8 @@ fun ChatRoomScreen(
                         canToggleInternal = isStaff && room.channelType == ChatChannelType.SUPPORT_DESK,
                         isInternal = isInternalNote,
                         onInternalChange = { isInternalNote = it },
+                        applyWindowInsets = false,
+                        modifier = Modifier.imePadding(),
                         inputTestTag = "chat_room_message_input",
                         sendButtonTestTag = "chat_room_send_button"
                     )

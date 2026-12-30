@@ -589,14 +589,27 @@ data class AppRelease(
     val downloadUrl: String,
     val releaseNotes: String = "",
     val isMandatory: Boolean = false,
+    val isPublished: Boolean = true,
     val sha256Checksum: String? = null,
     val publishedAt: String = ""
 )
 
 object AppUpdatePolicy {
     fun isUpdateAvailable(currentVersionCode: Int, latest: AppRelease?): Boolean {
-        if (latest == null) return false
+        if (latest == null || !latest.isPublished) return false
         return latest.versionCode > currentVersionCode && isSafeDownloadUrl(latest.downloadUrl)
+    }
+
+    fun isAdminCandidateAvailable(
+        currentVersionCode: Int,
+        latestPublished: AppRelease?,
+        pendingDraft: AppRelease?
+    ): Boolean {
+        val publishedCode = latestPublished?.versionCode ?: 0
+        if (pendingDraft != null && !pendingDraft.isPublished && pendingDraft.versionCode > publishedCode) {
+            return true
+        }
+        return latestPublished != null && currentVersionCode > publishedCode
     }
 
     fun isSafeDownloadUrl(url: String?): Boolean {

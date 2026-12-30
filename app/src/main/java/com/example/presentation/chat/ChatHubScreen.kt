@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.designsystem.AccentStatusCard
+import com.example.core.designsystem.ClearableSearchField
 import com.example.core.designsystem.ConnectivityBanner
 import com.example.core.designsystem.EmptyStatePanel
 import com.example.core.designsystem.IconBadge
@@ -64,6 +65,7 @@ import com.example.core.designsystem.InstitutionalHeaderBand
 import com.example.core.designsystem.SectionHeader
 import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.ticketStatusColor
+import com.example.core.format.DateFormatters
 import com.example.domain.model.ChatChannelType
 import com.example.domain.model.ChatRoom
 import com.example.domain.model.ChatRoomStatus
@@ -99,6 +101,7 @@ fun ChatHubScreen(
     val canCreateSupport = RbacPolicy.canCreateSupportDeskChat(profile)
 
     var selectedFilter by remember { mutableStateOf(ChatHubFilter.ALL) }
+    var searchQuery by remember { mutableStateOf("") }
     var showNewSupportDialog by remember { mutableStateOf(false) }
     var showNewTeamRoomDialog by remember { mutableStateOf(false) }
 
@@ -107,7 +110,7 @@ fun ChatHubScreen(
         else listOf(ChatHubFilter.ALL, ChatHubFilter.SUPPORT_DESK, ChatHubFilter.TICKETS)
     }
 
-    val supportRooms = remember(uiState.chatRooms, profile.id, isStaff) {
+    val supportRoomsAll = remember(uiState.chatRooms, profile.id, isStaff) {
         uiState.chatRooms
             .filter {
                 it.channelType == ChatChannelType.SUPPORT_DESK &&
@@ -116,17 +119,45 @@ fun ChatHubScreen(
             .sortedByDescending { it.lastMessageAt.ifBlank { it.updatedAt } }
     }
 
-    val teamRooms = remember(uiState.chatRooms, isStaff) {
+    val teamRoomsAll = remember(uiState.chatRooms, isStaff) {
         if (!isStaff) emptyList()
         else uiState.chatRooms
             .filter { it.channelType == ChatChannelType.STI_TEAM }
             .sortedByDescending { it.lastMessageAt.ifBlank { it.updatedAt } }
     }
 
-    val ticketConversations = remember(uiState.tickets, profile) {
+    val ticketConversationsAll = remember(uiState.tickets, profile) {
         uiState.tickets
             .filter { RbacPolicy.canViewTicket(profile, it) }
             .sortedByDescending { it.updatedAt.ifBlank { it.openedAt } }
+    }
+
+    val cleanQuery = searchQuery.trim()
+    val supportRooms = remember(supportRoomsAll, cleanQuery) {
+        if (cleanQuery.isBlank()) supportRoomsAll
+        else supportRoomsAll.filter { room ->
+            room.title.contains(cleanQuery, ignoreCase = true) ||
+                room.subtitle.contains(cleanQuery, ignoreCase = true) ||
+                room.lastMessagePreview.contains(cleanQuery, ignoreCase = true) ||
+                room.createdByName.contains(cleanQuery, ignoreCase = true)
+        }
+    }
+    val teamRooms = remember(teamRoomsAll, cleanQuery) {
+        if (cleanQuery.isBlank()) teamRoomsAll
+        else teamRoomsAll.filter { room ->
+            room.title.contains(cleanQuery, ignoreCase = true) ||
+                room.subtitle.contains(cleanQuery, ignoreCase = true) ||
+                room.lastMessagePreview.contains(cleanQuery, ignoreCase = true)
+        }
+    }
+    val ticketConversations = remember(ticketConversationsAll, cleanQuery) {
+        if (cleanQuery.isBlank()) ticketConversationsAll
+        else ticketConversationsAll.filter { ticket ->
+            ticket.protocol.contains(cleanQuery, ignoreCase = true) ||
+                ticket.title.contains(cleanQuery, ignoreCase = true) ||
+                ticket.requesterName.contains(cleanQuery, ignoreCase = true) ||
+                (ticket.assignedTechnicianName?.contains(cleanQuery, ignoreCase = true) == true)
+        }
     }
 
     LazyColumn(
@@ -263,9 +294,15 @@ fun ChatHubScreen(
             }
         }
 
-        // Chips de filtro + Ações de criação
+        // Busca, chips de filtro + Ações de criação
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ClearableSearchField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = "Buscar conversa, protocolo ou atendente...",
+                    modifier = Modifier.testTag("chat_hub_search_input")
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -273,10 +310,16 @@ fun ChatHubScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     availableFilters.forEach { filter ->
+                        val chipCount = when (filter) {
+                            ChatHubFilter.ALL -> supportRooms.size + teamRooms.size + ticketConversations.size
+                            ChatHubFilter.SUPPORT_DESK -> supportRooms.size
+                            ChatHubFilter.TICKETS -> ticketConversations.size
+                            ChatHubFilter.STI_TEAM -> teamRooms.size
+                        }
                         FilterChip(
                             selected = selectedFilter == filter,
                             onClick = { selectedFilter = filter },
-                            label = { Text(filter.label, maxLines = 1) },
+                            label = { Text("${filter.label} ($chipCount)", maxLines = 1) },
                             modifier = Modifier.testTag("chat_filter_${filter.name.lowercase()}")
                         )
                     }
@@ -473,10 +516,8 @@ private fun ChatRoomRowCard(
     val isOpen = room.status == ChatRoomStatus.OPEN
     AccentStatusCard(
         accentColor = accentColor,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .testTag("chat_room_card_${room.id}")
+        onClick = onClick,
+        modifier = Modifier.testTag("chat_room_card_${room.id}")
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -533,16 +574,22 @@ private fun ChatRoomRowCard(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = room.assignedStaffName?.let { "Atendente: $it" }
                             ?: if (isTeam) "Canal interno STI" else "Aguardando técnico",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    val whenLabel = DateFormatters.formatRelative(room.lastMessageAt.ifBlank { room.updatedAt }, fallback = "")
+                    val countLabel = if (whenLabel.isNotBlank()) "$whenLabel · ${room.messageCount} msg" else "${room.messageCount} msg"
                     Text(
-                        text = "${room.messageCount} msg",
+                        text = countLabel,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = accentColor
@@ -561,10 +608,8 @@ private fun TicketChatRowCard(
     val statusColor = ticketStatusColor(ticket.status)
     AccentStatusCard(
         accentColor = statusColor,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .testTag("ticket_chat_card_${ticket.id}")
+        onClick = onClick,
+        modifier = Modifier.testTag("ticket_chat_card_${ticket.id}")
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),

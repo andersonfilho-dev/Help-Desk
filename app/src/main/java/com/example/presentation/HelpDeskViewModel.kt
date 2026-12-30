@@ -113,6 +113,9 @@ data class HelpDeskUiState(
         RankCatalogItem(it.code, it.fullName, it.shortTitle, it.group, it.level, it.isCommandPriority, true)
     },
     val latestRelease: AppRelease? = null,
+    val pendingDraftRelease: AppRelease? = null,
+    val dismissedOptionalUpdateVersion: Int? = null,
+    val dismissedAdminCandidateVersion: Int? = null,
     val isUpdateModeActive: Boolean = false,
     val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle,
     val chatRooms: List<ChatRoom> = emptyList(),
@@ -147,6 +150,32 @@ data class HelpDeskUiState(
 
     val hasAvailableUpdate: Boolean
         get() = AppUpdatePolicy.isUpdateAvailable(BuildConfig.VERSION_CODE, latestRelease)
+
+    val showOptionalUpdateBanner: Boolean
+        get() = hasAvailableUpdate &&
+            latestRelease?.isMandatory == false &&
+            dismissedOptionalUpdateVersion != latestRelease.versionCode
+
+    val adminCandidateVersionCode: Int?
+        get() {
+            val publishedCode = latestRelease?.versionCode ?: 0
+            val draft = pendingDraftRelease
+            if (draft != null && !draft.isPublished && draft.versionCode > publishedCode) {
+                return draft.versionCode
+            }
+            if (latestRelease != null && BuildConfig.VERSION_CODE > publishedCode) {
+                return BuildConfig.VERSION_CODE
+            }
+            return null
+        }
+
+    val showAdminCandidateBanner: Boolean
+        get() {
+            val profile = currentProfile ?: return false
+            val candidateCode = adminCandidateVersionCode ?: return false
+            return RbacPolicy.canAccessAdminPanel(profile) &&
+                dismissedAdminCandidateVersion != candidateCode
+        }
 }
 
 class HelpDeskViewModel(application: Application) : AndroidViewModel(application) {
@@ -583,6 +612,20 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
             observerJobs += viewModelScope.launch {
                 repository.observeAuditLogs().collect { logs ->
                     _uiState.update { it.copy(auditLogs = logs) }
+                }
+            }
+        }
+
+        observerJobs += viewModelScope.launch {
+            repository.observeAppReleases().collect { releases ->
+                val latestPublished = releases.firstOrNull { it.isPublished }
+                val publishedCode = latestPublished?.versionCode ?: 0
+                val pendingDraft = releases.firstOrNull { !it.isPublished && it.versionCode > publishedCode }
+                _uiState.update {
+                    it.copy(
+                        latestRelease = latestPublished,
+                        pendingDraftRelease = pendingDraft
+                    )
                 }
             }
         }
@@ -1245,6 +1288,16 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
         appUpdateManager.restartApplication()
     }
 
+    fun dismissOptionalUpdateBanner() {
+        val versionCode = _uiState.value.latestRelease?.versionCode ?: return
+        _uiState.update { it.copy(dismissedOptionalUpdateVersion = versionCode) }
+    }
+
+    fun dismissAdminCandidateBanner() {
+        val candidateCode = _uiState.value.adminCandidateVersionCode ?: return
+        _uiState.update { it.copy(dismissedAdminCandidateVersion = candidateCode) }
+    }
+
     fun publishAppRelease(
         versionCode: Int,
         versionName: String,
@@ -1252,6 +1305,7 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
         releaseNotes: String,
         isMandatory: Boolean,
         sha256Checksum: String? = null,
+        publishImmediately: Boolean = true,
         onSuccess: () -> Unit = {}
     ) {
         val actor = _uiState.value.currentProfile ?: return
@@ -1264,13 +1318,20 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                 downloadUrl = downloadUrl,
                 releaseNotes = releaseNotes,
                 isMandatory = isMandatory,
-                sha256Checksum = sha256Checksum
+                sha256Checksum = sha256Checksum,
+                publishImmediately = publishImmediately
             )) {
                 is AppResult.Success -> {
+                    val notifiedCount = res.data
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            infoMessage = "Atualização v$versionName (build $versionCode) publicada!"
+                            dismissedAdminCandidateVersion = versionCode,
+                            infoMessage = if (publishImmediately) {
+                                "Atualização v$versionName (build $versionCode) publicada e notificada para $notifiedCount usuário(s)!"
+                            } else {
+                                "Rascunho v$versionName (build $versionCode) salvo aguardando publicação."
+                            }
                         )
                     }
                     checkForAppUpdate(userInitiated = false)

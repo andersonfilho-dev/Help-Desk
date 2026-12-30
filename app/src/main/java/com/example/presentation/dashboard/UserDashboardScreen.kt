@@ -68,6 +68,7 @@ import com.example.core.designsystem.IconBadge
 import com.example.core.designsystem.SectionHeader
 import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.ticketStatusColor
+import com.example.core.format.DateFormatters
 import com.example.domain.model.Ticket
 import com.example.domain.model.TicketStatus
 import com.example.domain.model.UserProfile
@@ -135,7 +136,8 @@ fun UserDashboardScreen(
     onOpenMyEquipment: () -> Unit,
     onOpenProfile: () -> Unit,
     onOpenChats: () -> Unit = {},
-    onEnterUpdateMode: () -> Unit
+    onEnterUpdateMode: () -> Unit,
+    onDismissOptionalUpdate: () -> Unit = {}
 ) {
     val profile = uiState.currentProfile ?: return
     val myTickets = remember(uiState.tickets, profile.id) {
@@ -192,11 +194,10 @@ fun UserDashboardScreen(
             }
         }
 
-        if (uiState.hasAvailableUpdate && uiState.latestRelease != null) {
+        val rel = uiState.latestRelease
+        if (rel != null && (uiState.showOptionalUpdateBanner || (uiState.hasAvailableUpdate && rel.isMandatory))) {
             item {
-                val rel = uiState.latestRelease
                 Card(
-                    onClick = onEnterUpdateMode,
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = BrassGold.copy(alpha = 0.14f)),
                     border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.6f)),
@@ -204,25 +205,55 @@ fun UserDashboardScreen(
                         .fillMaxWidth()
                         .testTag("user_dashboard_update_banner")
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Filled.SystemUpdate, contentDescription = null, tint = BrassGold)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Atualização v${rel.versionName} disponível",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Toque para atualizar o aplicativo com segurança.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(Icons.Filled.SystemUpdate, contentDescription = null, tint = BrassGold)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Atualização v${rel.versionName} disponível",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = rel.releaseNotes.ifBlank {
+                                        "Uma nova versão do aplicativo foi publicada pela STI."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2
+                                )
+                            }
                         }
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = BrassGold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = onEnterUpdateMode,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("user_dashboard_update_now_button")
+                            ) {
+                                Text("Atualizar")
+                            }
+                            if (!rel.isMandatory) {
+                                OutlinedButton(
+                                    onClick = onDismissOptionalUpdate,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("user_dashboard_update_later_button")
+                                ) {
+                                    Text("Agora não")
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -733,7 +764,7 @@ private fun UserRecentTicketCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "${ticket.category.label} · ${ticket.openedAt.take(10)}",
+                text = "${ticket.category.label} · ${DateFormatters.formatShortDate(ticket.openedAt)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

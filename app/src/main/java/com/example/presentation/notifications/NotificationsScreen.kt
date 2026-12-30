@@ -75,6 +75,7 @@ import com.example.core.designsystem.EmptyStatePanel
 import com.example.core.designsystem.IconBadge
 import com.example.core.designsystem.InstitutionalHeaderBand
 import com.example.core.designsystem.StatusPill
+import com.example.core.format.DateFormatters
 import com.example.core.notifications.NotificationCategory
 import com.example.core.notifications.NotificationClassifier
 import com.example.core.notifications.NotificationDestination
@@ -443,7 +444,7 @@ private fun NotificationItemCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = notif.createdAt.take(16).replace("T", " "),
+                        text = DateFormatters.formatRelative(notif.createdAt),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

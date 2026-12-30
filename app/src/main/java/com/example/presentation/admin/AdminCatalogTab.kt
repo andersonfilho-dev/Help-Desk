@@ -59,6 +59,7 @@ fun AdminCatalogTab(
     sectors: List<SectorOption>,
     ranks: List<RankCatalogItem>,
     latestRelease: AppRelease?,
+    pendingDraftRelease: AppRelease? = null,
     isLoading: Boolean,
     onAddSector: (String) -> Unit,
     onToggleSector: (SectorOption) -> Unit,
@@ -71,6 +72,7 @@ fun AdminCatalogTab(
         releaseNotes: String,
         isMandatory: Boolean,
         sha256Checksum: String?,
+        publishImmediately: Boolean,
         onSuccess: () -> Unit
     ) -> Unit
 ) {
@@ -133,6 +135,57 @@ fun AdminCatalogTab(
                             modifier = Modifier.testTag("admin_toggle_publish_release_button")
                         ) {
                             Text(if (showPublishForm) "Fechar" else "Publicar")
+                        }
+                    }
+
+                    if (pendingDraftRelease != null && !pendingDraftRelease.isPublished) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = BrassGold.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Versão em rascunho: v${pendingDraftRelease.versionName} (build ${pendingDraftRelease.versionCode})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (pendingDraftRelease.isMandatory) {
+                                        "Marcada como obrigatória. Ainda não visível para os usuários."
+                                    } else {
+                                        "Atualização opcional. Ainda não visível para os usuários."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Button(
+                                    onClick = {
+                                        onPublishAppRelease(
+                                            pendingDraftRelease.versionCode,
+                                            pendingDraftRelease.versionName,
+                                            pendingDraftRelease.downloadUrl,
+                                            pendingDraftRelease.releaseNotes,
+                                            pendingDraftRelease.isMandatory,
+                                            pendingDraftRelease.sha256Checksum,
+                                            true
+                                        ) {}
+                                    },
+                                    enabled = !isLoading,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("admin_publish_draft_button")
+                                ) {
+                                    Icon(Icons.Filled.Publish, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Publicar Rascunho e Notificar Todos")
+                                }
+                            }
                         }
                     }
 
@@ -224,7 +277,8 @@ fun AdminCatalogTab(
                                     downloadUrlText.trim(),
                                     releaseNotesText.trim(),
                                     isMandatory,
-                                    cleanSha.lowercase().ifBlank { null }
+                                    cleanSha.lowercase().ifBlank { null },
+                                    true
                                 ) {
                                     downloadUrlText = ""
                                     sha256ChecksumText = ""
@@ -242,6 +296,33 @@ fun AdminCatalogTab(
                             Icon(Icons.Filled.Publish, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("Publicar e Notificar Todos")
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                onPublishAppRelease(
+                                    parsedCode,
+                                    versionNameText.trim(),
+                                    downloadUrlText.trim(),
+                                    releaseNotesText.trim(),
+                                    isMandatory,
+                                    cleanSha.lowercase().ifBlank { null },
+                                    false
+                                ) {
+                                    downloadUrlText = ""
+                                    sha256ChecksumText = ""
+                                    releaseNotesText = ""
+                                    isMandatory = false
+                                    showPublishForm = false
+                                }
+                            },
+                            enabled = canPublish,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("admin_stage_release_button")
+                        ) {
+                            Text("Salvar Rascunho (Decidir Depois)")
                         }
                     }
                 }

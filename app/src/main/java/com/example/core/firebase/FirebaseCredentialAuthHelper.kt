@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Login
+import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -182,7 +182,7 @@ fun GoogleSignInButton(
             Spacer(Modifier.width(10.dp))
             Text("Conectando...", fontWeight = FontWeight.Bold)
         } else {
-            Icon(Icons.Filled.Login, contentDescription = null)
+            Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text("Entrar com Google", fontWeight = FontWeight.Bold)
         }

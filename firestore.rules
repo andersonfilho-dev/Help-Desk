@@ -706,7 +706,7 @@ service cloud.firestore {
       allow get, list: if isSignedIn();
       allow create, update: if isAdmin() && isValidId(releaseId) &&
         incoming().keys().hasAll(['versionCode', 'versionName', 'downloadUrl', 'mandatory', 'publishedAt']) &&
-        incoming().keys().hasOnly(['versionCode', 'versionName', 'downloadUrl', 'releaseNotes', 'mandatory', 'sha256Checksum', 'publishedAt']) &&
+        incoming().keys().hasOnly(['versionCode', 'versionName', 'downloadUrl', 'releaseNotes', 'mandatory', 'sha256Checksum', 'publishedAt', 'published']) &&
         incoming().versionCode is int && incoming().versionCode > 0 &&
         incoming().versionName is string && incoming().versionName.size() >= 1 && incoming().versionName.size() <= 30 &&
         incoming().downloadUrl is string && incoming().downloadUrl.size() >= 12 && incoming().downloadUrl.size() <= 500 &&
@@ -714,6 +714,7 @@ service cloud.firestore {
         (!('releaseNotes' in incoming()) || (incoming().releaseNotes is string && incoming().releaseNotes.size() <= 1000)) &&
         incoming().mandatory is bool &&
         (!('sha256Checksum' in incoming()) || (incoming().sha256Checksum is string && incoming().sha256Checksum.size() <= 128)) &&
+        (!('published' in incoming()) || incoming().published is bool) &&
         incoming().publishedAt is timestamp && incoming().publishedAt <= request.time;
       allow delete: if isAdmin() && isValidId(releaseId);
     }

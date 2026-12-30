@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -62,6 +63,7 @@ import com.example.core.designsystem.EmptyStatePanel
 import com.example.core.designsystem.IconBadge
 import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.accountStatusColor
+import com.example.core.format.DateFormatters
 import com.example.domain.model.AccountStatus
 import com.example.domain.model.MilitaryRank
 import com.example.domain.model.RankCatalogItem
@@ -94,6 +96,7 @@ fun AdminScreen(
         releaseNotes: String,
         isMandatory: Boolean,
         sha256Checksum: String?,
+        publishImmediately: Boolean,
         onSuccess: () -> Unit
     ) -> Unit,
     onBack: () -> Unit
@@ -101,6 +104,7 @@ fun AdminScreen(
     val actor = uiState.currentProfile
     if (!RbacPolicy.canAccessAdminPanel(actor)) {
         Scaffold(
+            contentWindowInsets = WindowInsets(0.dp),
             topBar = {
                 TopAppBar(
                     title = { Text("Administração") },
@@ -134,6 +138,7 @@ fun AdminScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0.dp),
         topBar = {
             TopAppBar(
                 title = { Text("Painel Administrativo STI") },
@@ -229,6 +234,7 @@ fun AdminScreen(
                     sectors = uiState.sectors,
                     ranks = uiState.rankCatalog,
                     latestRelease = uiState.latestRelease,
+                    pendingDraftRelease = uiState.pendingDraftRelease,
                     isLoading = uiState.isLoading,
                     onAddSector = onAddSector,
                     onToggleSector = onToggleSector,
@@ -274,7 +280,7 @@ fun AdminScreen(
                                         )
                                         Text(log.details, style = MaterialTheme.typography.bodySmall)
                                         Text(
-                                            text = "Por ${log.actorEmail} em ${log.createdAt.take(16).replace("T", " ")}",
+                                            text = "Por ${log.actorEmail} em ${DateFormatters.formatDateTime(log.createdAt)}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )

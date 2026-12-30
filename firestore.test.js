@@ -748,7 +748,32 @@ test("Assets, maintenance, notifications, user_devices, audit_logs & admin catal
       downloadUrl: "https://example.mil.br/updates/app-debug.apk",
       releaseNotes: "Migração Firebase",
       mandatory: false,
+      published: true,
       publishedAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("app_releases").doc("v_4").set({
+      versionCode: 4,
+      versionName: "1.6",
+      downloadUrl: "https://example.mil.br/updates/app-v1.6.apk",
+      releaseNotes: "Rascunho aguardando publicação",
+      mandatory: true,
+      published: false,
+      publishedAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("notifications").doc("n_app_update_1").set({
+      userId: USER_UID,
+      userEmail: USER_EMAIL,
+      title: "Nova versão v1.5 do Help Desk disponível",
+      message: "Versão v1.5 (build 3) já disponível.",
+      eventType: "APP_UPDATE",
+      referenceId: "v_3",
+      read: false,
+      createdAt: now,
+      updatedAt: now,
     })
   );
 

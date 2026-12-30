@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -71,6 +72,7 @@ import com.example.core.designsystem.SectionHeader
 import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.ticketPriorityColor
 import com.example.core.designsystem.ticketStatusColor
+import com.example.core.format.DateFormatters
 import com.example.domain.model.Ticket
 import com.example.domain.model.TicketStatus
 import com.example.domain.model.UserRole
@@ -108,6 +110,7 @@ fun TicketDetailScreen(
 
     if (ticket == null) {
         Scaffold(
+            contentWindowInsets = WindowInsets(0.dp),
             topBar = {
                 TopAppBar(
                     title = { Text("Detalhe do Chamado") },
@@ -172,6 +175,7 @@ fun TicketDetailScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0.dp),
         topBar = {
             TopAppBar(
                 title = {
@@ -229,7 +233,7 @@ fun TicketDetailScreen(
                             if (!ticket.assetLabel.isNullOrBlank()) {
                                 Text("Equipamento: ${ticket.assetLabel}", style = MaterialTheme.typography.bodySmall)
                             }
-                            Text("Abertura: ${ticket.openedAt.take(16).replace("T", " ")}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Abertura: ${DateFormatters.formatDateTime(ticket.openedAt)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             if (!ticket.solutionApplied.isNullOrBlank()) {
                                 Spacer(Modifier.height(4.dp))
                                 Text(
@@ -534,7 +538,7 @@ fun TicketDetailScreen(
                                     )
                                 }
                                 Text(
-                                    text = entry.createdAt.take(16).replace("T", " "),
+                                    text = DateFormatters.formatDateTime(entry.createdAt),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
