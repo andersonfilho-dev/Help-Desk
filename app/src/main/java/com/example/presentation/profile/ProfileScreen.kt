@@ -36,7 +36,6 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
@@ -109,7 +108,6 @@ fun ProfileScreen(
     onEnterUpdateMode: () -> Unit,
     onCheckAppUpdate: () -> Unit,
     onUpdateProfile: (fullName: String, warName: String, sector: String, onSuccess: () -> Unit) -> Unit,
-    onChangePassword: (newPassword: String, onSuccess: () -> Unit) -> Unit,
     onRevokeDevice: (String) -> Unit,
     onLogout: () -> Unit
 ) {
@@ -128,7 +126,6 @@ fun ProfileScreen(
 
     var deviceToRevoke by remember { mutableStateOf<UserDevice?>(null) }
     var showEditSheet by remember { mutableStateOf(false) }
-    var showChangePasswordDialog by remember { mutableStateOf(false) }
     var showTermsDialog by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
 
@@ -269,19 +266,6 @@ fun ProfileScreen(
                         Icon(Icons.Filled.Computer, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text("Meus Equipamentos")
-                    }
-
-                    OutlinedButton(
-                        onClick = { showChangePasswordDialog = true },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("profile_change_password_button")
-                    ) {
-                        Icon(Icons.Filled.Lock, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Alterar senha")
                     }
 
                     OutlinedButton(
@@ -678,18 +662,6 @@ fun ProfileScreen(
             onSave = { fullName, warName, sector ->
                 onUpdateProfile(fullName, warName, sector) {
                     showEditSheet = false
-                }
-            }
-        )
-    }
-
-    if (showChangePasswordDialog) {
-        ChangePasswordDialog(
-            isLoading = uiState.isLoading,
-            onDismiss = { showChangePasswordDialog = false },
-            onSubmit = { newPassword ->
-                onChangePassword(newPassword) {
-                    showChangePasswordDialog = false
                 }
             }
         )

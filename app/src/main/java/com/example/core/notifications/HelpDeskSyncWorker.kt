@@ -6,12 +6,12 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.example.core.network.SupabaseConfig
 import com.example.core.security.DeviceIdentifierProvider
 import com.example.core.security.SecureSessionStore
-import com.example.data.remote.SupabaseClientFactory
 import com.example.data.repository.AppResult
 import com.example.data.repository.HelpDeskRepository
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
@@ -22,37 +22,20 @@ class HelpDeskSyncWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        if (!SupabaseConfig.isConfigured) return@withContext Result.success()
-
         val sessionStore = SecureSessionStore(applicationContext)
         if (!sessionStore.isRememberUserEnabled()) {
             return@withContext Result.success()
         }
-        val savedSession = sessionStore.readSession() ?: return@withContext Result.success()
+        val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+            ?: return@withContext Result.success()
 
-        val okHttpClient = SupabaseClientFactory.createOkHttpClient()
-        val api = SupabaseClientFactory.createApiService(okHttpClient)
         val deviceProvider = DeviceIdentifierProvider(sessionStore)
-        val repository = HelpDeskRepository(api, sessionStore, deviceProvider)
+        val repository = HelpDeskRepository(applicationContext, sessionStore, deviceProvider)
 
-        // Mantém a sessão renovada proativamente em segundo plano (com mutex compartilhado)
-        // para que o usuário com "Lembrar usuário" ativo nunca seja desconectado com o tempo.
-        val activeSession = when (val alive = repository.keepSessionAlive()) {
-            is AppResult.Success -> alive.data ?: return@withContext Result.success()
-            is AppResult.Error -> {
-                if (alive.isSessionExpired) return@withContext Result.success()
-                savedSession
-            }
-        }
-
-        val resp = runCatching {
-            api.getNotifications(bearer = "Bearer ${activeSession.accessToken}", limit = 15)
-        }.getOrNull()
-
-        if (resp != null && resp.isSuccessful) {
-            val notifications = resp.body().orEmpty().map { it.toDomain() }
+        val res = repository.fetchNotifications(uid)
+        if (res is AppResult.Success) {
             val notificationManager = LocalNotificationManager(applicationContext)
-            notificationManager.syncAndNotify(activeSession.userId, notifications)
+            notificationManager.syncAndNotify(uid, res.data)
         }
 
         Result.success()

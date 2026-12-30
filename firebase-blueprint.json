@@ -1,216 +1,399 @@
 {
   "entities": {
-    "ChatProfile": {
-      "title": "ChatProfile",
-      "description": "Perfil de identificação do usuário no módulo de chat em tempo real no Firestore (sem PII sensível).",
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Registro administrativo para privilégios ADMINISTRADOR / SUPERADMIN no Firestore.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "UID do Firebase Authentication do proprietário."
-        },
-        "displayName": {
-          "type": "string",
-          "description": "Nome institucional exibido nos balões de chat (ex.: Sgt Silva)."
-        },
-        "sector": {
-          "type": "string",
-          "description": "Seção ou setor institucional."
-        },
-        "roleLabel": {
-          "type": "string",
-          "description": "Rótulo informativo do perfil no Help Desk (apenas exibição)."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Timestamp do servidor (FieldValue.serverTimestamp())."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Timestamp do servidor (FieldValue.serverTimestamp())."
-        }
+        "userId": { "type": "string" },
+        "role": { "type": "string", "enum": ["ADMINISTRADOR", "SUPERADMIN"] },
+        "grantedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "userId",
-        "displayName",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["userId", "role", "grantedAt"]
+    },
+    "StaffRecord": {
+      "title": "StaffRecord",
+      "description": "Registro funcional para membros da equipe STI (TECNICO, CONSULTA, ADMINISTRADOR, SUPERADMIN).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "role": { "type": "string", "enum": ["TECNICO", "CONSULTA", "ADMINISTRADOR", "SUPERADMIN"] },
+        "operational": { "type": "boolean" },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role", "operational", "grantedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil funcional institucional no HELP DESK — 4º DSup.",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string" },
+        "warName": { "type": "string" },
+        "email": { "type": "string" },
+        "bondType": { "type": "string", "enum": ["MILITAR", "SERVIDOR_CIVIL", "TERCEIRIZADO"] },
+        "rankCode": { "type": "string" },
+        "sector": { "type": "string" },
+        "role": { "type": "string", "enum": ["SUPERADMIN", "ADMINISTRADOR", "TECNICO", "USUARIO", "CONSULTA"] },
+        "status": { "type": "string", "enum": ["PENDENTE", "APROVADO", "REJEITADO", "SUSPENSO"] },
+        "legacyUserId": { "type": "string" },
+        "migratedEmailHash": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "email", "bondType", "rankCode", "sector", "role", "status", "createdAt", "updatedAt"]
+    },
+    "MigratedProfile": {
+      "title": "MigratedProfile",
+      "description": "Registro pré-migrado do Supabase aguardando primeiro login Google para vinculação automática.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "legacyUserId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "warName": { "type": "string" },
+        "bondType": { "type": "string" },
+        "rankCode": { "type": "string" },
+        "sector": { "type": "string" },
+        "role": { "type": "string" },
+        "status": { "type": "string" },
+        "claimed": { "type": "boolean" },
+        "claimedByUid": { "type": "string" },
+        "claimedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "legacyUserId", "fullName", "bondType", "rankCode", "sector", "role", "status", "claimed", "createdAt", "updatedAt"]
+    },
+    "Ticket": {
+      "title": "Ticket",
+      "description": "Chamado de suporte técnico STI.",
+      "type": "object",
+      "properties": {
+        "protocol": { "type": "string" },
+        "requesterId": { "type": "string" },
+        "requesterEmail": { "type": "string" },
+        "requesterName": { "type": "string" },
+        "requesterRankCode": { "type": "string" },
+        "requesterRankLevel": { "type": "integer" },
+        "sector": { "type": "string" },
+        "location": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string" },
+        "priority": { "type": "string" },
+        "assetId": { "type": "string" },
+        "assetLabel": { "type": "string" },
+        "assignedTechnicianId": { "type": "string" },
+        "assignedTechnicianName": { "type": "string" },
+        "status": { "type": "string" },
+        "slaDeadline": { "type": "string" },
+        "solutionApplied": { "type": "string" },
+        "queueScore": { "type": "integer" },
+        "openedAt": { "type": "string", "format": "date-time" },
+        "closedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["protocol", "requesterId", "requesterName", "requesterRankCode", "requesterRankLevel", "sector", "location", "title", "description", "category", "priority", "status", "queueScore", "openedAt", "updatedAt"]
+    },
+    "TicketComment": {
+      "title": "TicketComment",
+      "description": "Mensagem ou nota interna vinculada a um chamado.",
+      "type": "object",
+      "properties": {
+        "ticketId": { "type": "string" },
+        "requesterId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorRole": { "type": "string" },
+        "content": { "type": "string" },
+        "internal": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ticketId", "requesterId", "authorId", "authorName", "authorRole", "content", "internal", "createdAt"]
+    },
+    "TicketHistoryEntry": {
+      "title": "TicketHistoryEntry",
+      "description": "Linha do tempo de alterações de um chamado.",
+      "type": "object",
+      "properties": {
+        "ticketId": { "type": "string" },
+        "requesterId": { "type": "string" },
+        "actorId": { "type": "string" },
+        "actorName": { "type": "string" },
+        "action": { "type": "string" },
+        "previousValue": { "type": "string" },
+        "newValue": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ticketId", "requesterId", "actorId", "actorName", "action", "createdAt"]
+    },
+    "TicketAttachment": {
+      "title": "TicketAttachment",
+      "description": "Anexo de imagem comprimida ou PDF em Base64 inline vinculado a um chamado.",
+      "type": "object",
+      "properties": {
+        "ticketId": { "type": "string" },
+        "requesterId": { "type": "string" },
+        "uploadedBy": { "type": "string" },
+        "fileName": { "type": "string" },
+        "storagePath": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "sizeBytes": { "type": "integer" },
+        "inlineBase64": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ticketId", "requesterId", "uploadedBy", "fileName", "mimeType", "sizeBytes", "createdAt"]
+    },
+    "Asset": {
+      "title": "Asset",
+      "description": "Equipamento de TI cadastrado no inventário patrimonial.",
+      "type": "object",
+      "properties": {
+        "patrimonyCode": { "type": "string" },
+        "identification": { "type": "string" },
+        "assetType": { "type": "string" },
+        "manufacturer": { "type": "string" },
+        "model": { "type": "string" },
+        "serialNumber": { "type": "string" },
+        "location": { "type": "string" },
+        "responsibleName": { "type": "string" },
+        "conditionState": { "type": "string" },
+        "status": { "type": "string" },
+        "warrantyUntil": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["patrimonyCode", "identification", "assetType", "manufacturer", "model", "location", "responsibleName", "conditionState", "status", "createdAt", "updatedAt"]
+    },
+    "MaintenanceRecord": {
+      "title": "MaintenanceRecord",
+      "description": "Registro de manutenção preventiva ou corretiva de equipamento.",
+      "type": "object",
+      "properties": {
+        "assetId": { "type": "string" },
+        "assetPatrimony": { "type": "string" },
+        "maintenanceType": { "type": "string" },
+        "description": { "type": "string" },
+        "technicianId": { "type": "string" },
+        "technicianName": { "type": "string" },
+        "status": { "type": "string" },
+        "partsUsed": { "type": "string" },
+        "observations": { "type": "string" },
+        "result": { "type": "string" },
+        "performedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["assetId", "assetPatrimony", "maintenanceType", "description", "technicianId", "technicianName", "status", "performedAt"]
     },
     "ChatRoom": {
       "title": "ChatRoom",
-      "description": "Sala de chat em tempo real (Chamado, Plantão STI ou Sala Interna STI).",
+      "description": "Sala de chat em tempo real (Plantão STI ou Equipe Interna STI).",
       "type": "object",
       "properties": {
-        "ownerUid": {
-          "type": "string",
-          "description": "UID do Firebase Authentication do criador da sala."
-        },
-        "channelType": {
-          "type": "string",
-          "enum": [
-            "TICKET",
-            "SUPPORT_DESK",
-            "STI_TEAM"
-          ],
-          "description": "Tipo do canal de chat."
-        },
-        "title": {
-          "type": "string",
-          "description": "Título da conversa."
-        },
-        "subtitle": {
-          "type": "string",
-          "description": "Subtítulo opcional (ex.: setor ou protocolo do chamado)."
-        },
-        "ticketId": {
-          "type": "string",
-          "description": "ID opcional do chamado no Supabase quando channelType == TICKET."
-        },
-        "ticketCode": {
-          "type": "string",
-          "description": "Código legível opcional do chamado (ex.: HD-2026-0001)."
-        },
-        "status": {
-          "type": "string",
-          "enum": [
-            "OPEN",
-            "CLOSED"
-          ],
-          "description": "Estado da conversa. CLOSED bloqueia novas alterações por usuários comuns."
-        },
-        "memberUids": {
-          "type": "array",
-          "description": "Lista limitada (<= 20) de UIDs participantes autorizados."
-        },
-        "lastMessagePreview": {
-          "type": "string",
-          "description": "Resumo da última mensagem enviada."
-        },
-        "lastMessageSender": {
-          "type": "string",
-          "description": "Nome do remetente da última mensagem."
-        },
-        "messageCount": {
-          "type": "integer",
-          "description": "Contador de mensagens enviadas na sala."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Timestamp do servidor (FieldValue.serverTimestamp())."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Timestamp do servidor (FieldValue.serverTimestamp())."
-        }
+        "ownerUid": { "type": "string" },
+        "ownerEmail": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "channelType": { "type": "string", "enum": ["TICKET", "SUPPORT_DESK", "STI_TEAM"] },
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "sector": { "type": "string" },
+        "assignedStaffId": { "type": "string" },
+        "assignedStaffName": { "type": "string" },
+        "ticketId": { "type": "string" },
+        "ticketCode": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "CLOSED"] },
+        "memberUids": { "type": "array" },
+        "lastMessagePreview": { "type": "string" },
+        "lastMessageSender": { "type": "string" },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "messageCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "ownerUid",
-        "channelType",
-        "title",
-        "status",
-        "memberUids",
-        "messageCount",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["ownerUid", "createdByName", "channelType", "title", "status", "memberUids", "messageCount", "createdAt", "updatedAt"]
     },
     "ChatMessage": {
       "title": "ChatMessage",
       "description": "Mensagem individual enviada dentro de uma sala de chat.",
       "type": "object",
       "properties": {
-        "roomId": {
-          "type": "string",
-          "description": "ID da sala pai."
-        },
-        "senderUid": {
-          "type": "string",
-          "description": "UID do Firebase Auth do remetente."
-        },
-        "senderName": {
-          "type": "string",
-          "description": "Nome institucional do remetente."
-        },
-        "senderRoleLabel": {
-          "type": "string",
-          "description": "Rótulo de exibição do perfil do remetente."
-        },
-        "body": {
-          "type": "string",
-          "description": "Conteúdo textual da mensagem (1 a 1500 caracteres)."
-        },
-        "internalNote": {
-          "type": "boolean",
-          "description": "Indica se a mensagem é nota interna da equipe STI."
-        },
-        "memberUids": {
-          "type": "array",
-          "description": "Lista desnormalizada (<= 20) de UIDs participantes para leitura sem get()."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Timestamp do servidor (FieldValue.serverTimestamp())."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Timestamp do servidor (FieldValue.serverTimestamp())."
-        }
+        "roomId": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderRole": { "type": "string" },
+        "body": { "type": "string" },
+        "internalNote": { "type": "boolean" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "roomId",
-        "senderUid",
-        "senderName",
-        "body",
-        "internalNote",
-        "memberUids",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["roomId", "senderUid", "senderName", "senderRole", "body", "internalNote", "memberUids", "createdAt", "updatedAt"]
     },
-    "AdminRecord": {
-      "title": "AdminRecord",
-      "description": "Registro administrativo somente leitura para controle de privilégios STI no Firestore.",
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Notificação in-app e histórico de avisos para o usuário.",
       "type": "object",
       "properties": {
-        "grantedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Data de concessão do privilégio."
-        }
-      }
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "eventType": { "type": "string" },
+        "referenceId": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "message", "eventType", "read", "createdAt"]
+    },
+    "UserDevice": {
+      "title": "UserDevice",
+      "description": "Dispositivo Android vinculado à conta e token FCM.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "installationUuid": { "type": "string" },
+        "manufacturer": { "type": "string" },
+        "model": { "type": "string" },
+        "androidVersion": { "type": "string" },
+        "apiLevel": { "type": "integer" },
+        "appVersion": { "type": "string" },
+        "fcmToken": { "type": "string" },
+        "revoked": { "type": "boolean" },
+        "firstRegisteredAt": { "type": "string", "format": "date-time" },
+        "lastSeenAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "installationUuid", "manufacturer", "model", "androidVersion", "apiLevel", "appVersion", "revoked", "firstRegisteredAt", "lastSeenAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Registro imutável de auditoria administrativa e operacional.",
+      "type": "object",
+      "properties": {
+        "actorId": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "action": { "type": "string" },
+        "entityType": { "type": "string" },
+        "entityId": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorId", "actorEmail", "action", "entityType", "details", "createdAt"]
+    },
+    "SectorOption": {
+      "title": "SectorOption",
+      "description": "Setor institucional disponível para seleção.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["name", "active"]
+    },
+    "RankCatalogItem": {
+      "title": "RankCatalogItem",
+      "description": "Item do catálogo de postos e graduações militares.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "label": { "type": "string" },
+        "shortTitle": { "type": "string" },
+        "category": { "type": "string" },
+        "rankLevel": { "type": "integer" },
+        "commandPriority": { "type": "boolean" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["code", "label", "shortTitle", "category", "rankLevel", "commandPriority", "active"]
+    },
+    "AppRelease": {
+      "title": "AppRelease",
+      "description": "Versão publicada do aplicativo para atualização via link HTTPS.",
+      "type": "object",
+      "properties": {
+        "versionCode": { "type": "integer" },
+        "versionName": { "type": "string" },
+        "downloadUrl": { "type": "string" },
+        "releaseNotes": { "type": "string" },
+        "mandatory": { "type": "boolean" },
+        "sha256Checksum": { "type": "string" },
+        "publishedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["versionCode", "versionName", "downloadUrl", "mandatory", "publishedAt"]
     }
   },
   "firestore": {
     "/admins/{userId}": {
-      "schema": {
-        "$ref": "#/entities/AdminRecord"
-      },
-      "description": "Lista de administradores autorizados da STI (gerenciada apenas fora do cliente)."
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Controle de privilégios ADMINISTRADOR / SUPERADMIN."
     },
-    "/chat_profiles/{userId}": {
-      "schema": {
-        "$ref": "#/entities/ChatProfile"
-      },
-      "description": "Perfil de chat de cada usuário autenticado pelo Google Sign-In."
+    "/staff/{userId}": {
+      "schema": { "$ref": "#/entities/StaffRecord" },
+      "description": "Controle de privilégios da equipe STI (TECNICO, CONSULTA, ADMINISTRADOR, SUPERADMIN)."
+    },
+    "/profiles/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfis de usuários autenticados pelo Google."
+    },
+    "/migrated_profiles/{emailHash}": {
+      "schema": { "$ref": "#/entities/MigratedProfile" },
+      "description": "Perfis pré-migrados do Supabase indexados pelo SHA-256 do e-mail."
+    },
+    "/tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/Ticket" },
+      "description": "Chamados de suporte técnico."
+    },
+    "/tickets/{ticketId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/TicketComment" },
+      "description": "Comentários e notas internas de um chamado."
+    },
+    "/tickets/{ticketId}/history/{entryId}": {
+      "schema": { "$ref": "#/entities/TicketHistoryEntry" },
+      "description": "Histórico auditável de um chamado."
+    },
+    "/tickets/{ticketId}/attachments/{attachmentId}": {
+      "schema": { "$ref": "#/entities/TicketAttachment" },
+      "description": "Anexos de um chamado."
+    },
+    "/assets/{assetId}": {
+      "schema": { "$ref": "#/entities/Asset" },
+      "description": "Inventário de equipamentos de TI."
+    },
+    "/maintenance_records/{recordId}": {
+      "schema": { "$ref": "#/entities/MaintenanceRecord" },
+      "description": "Registros de manutenção de equipamentos."
     },
     "/chat_rooms/{roomId}": {
-      "schema": {
-        "$ref": "#/entities/ChatRoom"
-      },
-      "description": "Salas de chat em tempo real (Chamados, Plantão STI e Equipe STI)."
+      "schema": { "$ref": "#/entities/ChatRoom" },
+      "description": "Salas de chat em tempo real."
     },
     "/chat_rooms/{roomId}/messages/{messageId}": {
-      "schema": {
-        "$ref": "#/entities/ChatMessage"
-      },
-      "description": "Mensagens em tempo real de cada sala de chat."
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Mensagens das salas de chat."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Notificações in-app dos usuários."
+    },
+    "/user_devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/UserDevice" },
+      "description": "Dispositivos vinculados e tokens FCM."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Registros imutáveis de auditoria."
+    },
+    "/sectors/{sectorId}": {
+      "schema": { "$ref": "#/entities/SectorOption" },
+      "description": "Catálogo de setores institucionais."
+    },
+    "/military_ranks/{rankCode}": {
+      "schema": { "$ref": "#/entities/RankCatalogItem" },
+      "description": "Catálogo de postos e graduações."
+    },
+    "/app_releases/{releaseId}": {
+      "schema": { "$ref": "#/entities/AppRelease" },
+      "description": "Releases publicadas do aplicativo."
     }
   }
 }

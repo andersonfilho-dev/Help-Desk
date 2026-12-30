@@ -1,16 +1,17 @@
 package com.example.presentation
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.core.export.ReportExporter
+import com.example.core.firebase.FirebaseCredentialAuthHelper
+import com.example.core.firebase.GoogleSignInOutcome
 import com.example.core.network.NetworkMonitor
 import com.example.core.network.RealtimeStatus
-import com.example.core.network.SupabaseConfig
-import com.example.core.network.SupabaseRealtimeClient
 import com.example.core.notifications.FcmTokenManager
 import com.example.core.notifications.HelpDeskSyncWorker
 import com.example.core.notifications.LocalNotificationManager
@@ -19,9 +20,9 @@ import com.example.core.security.DeviceIdentifierProvider
 import com.example.core.security.SecureSessionStore
 import com.example.core.update.AppUpdateManager
 import com.example.core.update.UpdateDownloadState
-import com.example.data.remote.SupabaseClientFactory
 import com.example.data.repository.AppResult
 import com.example.data.repository.HelpDeskRepository
+import com.example.data.repository.ResolvedGoogleAccount
 import com.example.domain.model.AccountStatus
 import com.example.domain.model.AppNotification
 import com.example.domain.model.AppRelease
@@ -57,20 +58,28 @@ import com.example.domain.model.UserDevice
 import com.example.domain.model.UserProfile
 import com.example.domain.model.UserRole
 import com.example.domain.policy.RbacPolicy
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 
 sealed interface AuthGateState {
     data object Bootstrapping : AuthGateState
     data object Unauthenticated : AuthGateState
+    data class NeedsOnboarding(
+        val uid: String,
+        val email: String,
+        val suggestedName: String
+    ) : AuthGateState
     data class RestrictedAccount(val profile: UserProfile) : AuthGateState
     data class Authenticated(val profile: UserProfile) : AuthGateState
 }
@@ -144,19 +153,23 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
 
     private val sessionStore = SecureSessionStore(application)
     private val deviceProvider = DeviceIdentifierProvider(sessionStore)
-    private val okHttpClient = SupabaseClientFactory.createOkHttpClient()
-    private val downloadOkHttpClient = SupabaseClientFactory.createDownloadOkHttpClient()
-    private val apiService = SupabaseClientFactory.createApiService(okHttpClient)
-    private val repository = HelpDeskRepository(apiService, sessionStore, deviceProvider)
+    private val downloadOkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()
+    private val repository = HelpDeskRepository(application, sessionStore, deviceProvider)
     private val networkMonitor = NetworkMonitor(application)
-    private val realtimeClient = SupabaseRealtimeClient(okHttpClient, viewModelScope)
     private val localNotificationManager = LocalNotificationManager(application)
     private val fcmTokenManager = FcmTokenManager(application, sessionStore)
     private val appUpdateManager = AppUpdateManager(application, downloadOkHttpClient)
     private val reportExporter = ReportExporter(application)
-    private var notificationPollingJob: Job? = null
+
+    private val observerJobs = mutableListOf<Job>()
+    private var ticketDetailListenerJob: Job? = null
+    private var chatRoomListenerJob: Job? = null
     private var updateDownloadJob: Job? = null
     private var isSubmittingTicket: Boolean = false
+    private var silentBootstrapAttempted: Boolean = false
 
     private val _uiState = MutableStateFlow(HelpDeskUiState())
     val uiState: StateFlow<HelpDeskUiState> = _uiState.asStateFlow()
@@ -184,47 +197,32 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             var wasOffline = false
             networkMonitor.isOnline.collect { online ->
-                _uiState.update { it.copy(isOnline = online) }
+                _uiState.update {
+                    it.copy(
+                        isOnline = online,
+                        realtimeStatus = when {
+                            !online -> RealtimeStatus.DISCONNECTED
+                            it.authState is AuthGateState.Authenticated -> RealtimeStatus.CONNECTED
+                            else -> RealtimeStatus.DISCONNECTED
+                        }
+                    )
+                }
                 if (online && wasOffline && _uiState.value.authState is AuthGateState.Authenticated) {
-                    keepSessionAliveAndSyncRealtime()
                     refreshOperationalData(silent = true)
-                    syncFcmTokenForCurrentSession()
+                    syncFcmTokenForCurrentUser()
                 }
                 wasOffline = !online
             }
         }
         viewModelScope.launch {
-            realtimeClient.status.collect { status ->
-                _uiState.update { it.copy(realtimeStatus = status) }
-            }
-        }
-        viewModelScope.launch {
-            realtimeClient.changeEvents.collect { payload ->
-                if (payload.contains("app_releases", ignoreCase = true) ||
-                    payload.contains("APP_UPDATE", ignoreCase = true)
-                ) {
-                    checkForAppUpdate(userInitiated = false)
-                }
-                if (_uiState.value.authState is AuthGateState.Authenticated) {
-                    refreshOperationalData(silent = true)
-                    refreshActiveConversationSilently()
-                }
-            }
-        }
-        viewModelScope.launch {
             PushRefreshBus.events.collect {
                 when (_uiState.value.authState) {
-                    is AuthGateState.Authenticated -> {
-                        refreshOperationalData(silent = true)
-                        refreshActiveConversationSilently()
-                    }
+                    is AuthGateState.Authenticated -> refreshOperationalData(silent = true)
                     is AuthGateState.RestrictedAccount -> refreshAccountStatus()
                     else -> Unit
                 }
             }
         }
-        refreshCatalogs()
-        checkForAppUpdate(userInitiated = false)
         bootstrapSession()
     }
 
@@ -270,124 +268,163 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
     fun bootstrapSession() {
         viewModelScope.launch {
             _uiState.update { it.copy(authState = AuthGateState.Bootstrapping, errorMessage = null) }
-            when (val result = repository.restoreSessionAndProfile()) {
+            val rememberEnabled = sessionStore.isRememberUserEnabled()
+            val hasStoredSession = sessionStore.readSession() != null
+            val currentUser = repository.currentFirebaseUser()
+
+            if (!rememberEnabled && !hasStoredSession) {
+                if (currentUser != null) {
+                    FirebaseCredentialAuthHelper.clearCredentialStateAndSignOut(getApplication(), Firebase.auth)
+                }
+                _uiState.update { it.copy(authState = AuthGateState.Unauthenticated) }
+                return@launch
+            }
+
+            if (currentUser != null) {
+                handleResolvedFirebaseUser(currentUser)
+            } else {
+                _uiState.update { it.copy(authState = AuthGateState.Unauthenticated) }
+            }
+        }
+    }
+
+    fun attemptSilentGoogleBootstrap(activityContext: Context) {
+        if (silentBootstrapAttempted) return
+        silentBootstrapAttempted = true
+        viewModelScope.launch {
+            if (_uiState.value.authState != AuthGateState.Unauthenticated) return@launch
+            if (!sessionStore.isRememberUserEnabled()) return@launch
+            val user = FirebaseCredentialAuthHelper.attemptAutoSignIn(activityContext, Firebase.auth)
+            if (user != null) {
+                handleResolvedFirebaseUser(user, rememberUser = true)
+            }
+        }
+    }
+
+    fun signInWithGoogle(activityContext: Context, rememberUser: Boolean = _uiState.value.rememberUser) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, rememberUser = rememberUser, errorMessage = null, infoMessage = null) }
+            when (val outcome = FirebaseCredentialAuthHelper.signInWithGoogle(activityContext, Firebase.auth)) {
+                is GoogleSignInOutcome.Success -> {
+                    handleResolvedFirebaseUser(outcome.user, rememberUser = rememberUser)
+                }
+                GoogleSignInOutcome.Cancelled -> {
+                    _uiState.update { it.copy(isLoading = false) }
+                }
+                GoogleSignInOutcome.NoCredentialAvailable -> {
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = "Nenhuma conta Google encontrada neste aparelho. Adicione uma conta nas configurações do Android."
+                        )
+                    }
+                }
+                is GoogleSignInOutcome.Error -> {
+                    _uiState.update { it.copy(isLoading = false, errorMessage = outcome.message) }
+                }
+            }
+        }
+    }
+
+    private suspend fun handleResolvedFirebaseUser(
+        firebaseUser: FirebaseUser,
+        rememberUser: Boolean? = null
+    ) {
+        when (val res = repository.resolveOrClaimSignedInUser(firebaseUser, rememberUser)) {
+            is AppResult.Success -> {
+                when (val resolved = res.data) {
+                    is ResolvedGoogleAccount.ProfileReady -> {
+                        _uiState.update { it.copy(isLoading = false) }
+                        refreshCatalogs()
+                        checkForAppUpdate(userInitiated = false)
+                        onSessionAuthenticated(resolved.session, resolved.profile)
+                    }
+                    is ResolvedGoogleAccount.NeedsOnboarding -> {
+                        refreshCatalogs()
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                authState = AuthGateState.NeedsOnboarding(
+                                    uid = resolved.uid,
+                                    email = resolved.email,
+                                    suggestedName = resolved.suggestedName
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            is AppResult.Error -> {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        authState = AuthGateState.Unauthenticated,
+                        errorMessage = res.message
+                    )
+                }
+            }
+        }
+    }
+
+    fun completeOnboarding(
+        bond: EmploymentBond,
+        rank: MilitaryRank,
+        warName: String,
+        fullName: String,
+        sector: String,
+        onSubmittedPending: () -> Unit
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
+            when (val res = repository.completeGoogleOnboarding(
+                bond = bond,
+                rank = rank,
+                warName = warName,
+                fullName = fullName,
+                sector = sector,
+                rememberUser = _uiState.value.rememberUser
+            )) {
                 is AppResult.Success -> {
-                    val data = result.data
-                    if (data == null) {
-                        _uiState.update { it.copy(authState = AuthGateState.Unauthenticated) }
-                    } else {
-                        onSessionAuthenticated(data.first, data.second)
+                    val (session, profile) = res.data
+                    _uiState.update { it.copy(isLoading = false) }
+                    refreshCatalogs()
+                    checkForAppUpdate(userInitiated = false)
+                    onSessionAuthenticated(session, profile)
+                    if (profile.status != AccountStatus.APROVADO) {
+                        onSubmittedPending()
                     }
                 }
                 is AppResult.Error -> {
-                    _uiState.update {
-                        it.copy(
-                            authState = AuthGateState.Unauthenticated,
-                            errorMessage = result.message
-                        )
-                    }
+                    _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
                 }
             }
         }
     }
 
     fun refreshAccountStatus() {
+        val currentUser = repository.currentFirebaseUser() ?: run {
+            _uiState.update { it.copy(authState = AuthGateState.Unauthenticated) }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
-            when (val result = repository.restoreSessionAndProfile()) {
+            when (val result = repository.fetchOwnProfile(currentUser.uid)) {
                 is AppResult.Success -> {
-                    val data = result.data
+                    val profile = result.data
+                    val session = repository.buildAuthSession(currentUser)
+                    sessionStore.saveCachedProfile(profile)
                     _uiState.update { it.copy(isLoading = false) }
-                    if (data == null) {
-                        _uiState.update { it.copy(authState = AuthGateState.Unauthenticated) }
-                    } else {
-                        onSessionAuthenticated(data.first, data.second)
-                        if (data.second.status != AccountStatus.APROVADO) {
-                            _uiState.update {
-                                it.copy(
-                                    infoMessage = "Consultado agora: em public.profiles o status de ${data.second.email} ainda é ${data.second.status.apiValue}."
-                                )
-                            }
-                        }
-                    }
-                }
-                is AppResult.Error -> {
-                    if (result.isSessionExpired) {
+                    onSessionAuthenticated(session, profile)
+                    if (profile.status != AccountStatus.APROVADO) {
                         _uiState.update {
                             it.copy(
-                                isLoading = false,
-                                authState = AuthGateState.Unauthenticated,
-                                errorMessage = result.message
+                                infoMessage = "Status verificado no Firestore para ${profile.email}: ${profile.status.label}."
                             )
                         }
-                    } else {
-                        _uiState.update { it.copy(isLoading = false, errorMessage = result.message) }
-                    }
-                }
-            }
-        }
-    }
-
-    fun signIn(email: String, password: String, rememberUser: Boolean = _uiState.value.rememberUser) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, rememberUser = rememberUser, errorMessage = null, infoMessage = null) }
-            when (val result = repository.signIn(email, password, rememberUser)) {
-                is AppResult.Success -> {
-                    _uiState.update { it.copy(isLoading = false) }
-                    onSessionAuthenticated(result.data.first, result.data.second)
-                }
-                is AppResult.Error -> {
-                    _uiState.update { it.copy(isLoading = false, errorMessage = result.message) }
-                }
-            }
-        }
-    }
-
-    fun signUp(
-        bond: EmploymentBond,
-        rank: MilitaryRank,
-        warName: String,
-        fullName: String,
-        email: String,
-        password: String,
-        sector: String,
-        termsAccepted: Boolean,
-        onCompletedWithoutSession: () -> Unit
-    ) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
-            when (val result = repository.signUp(bond, rank, warName, fullName, email, password, sector, termsAccepted)) {
-                is AppResult.Success -> {
-                    val (session, profile) = result.data
-                    if (session != null && profile != null) {
-                        _uiState.update { it.copy(isLoading = false) }
-                        onSessionAuthenticated(session, profile)
-                    } else {
-                        _uiState.update {
-                            it.copy(
-                                isLoading = false,
-                                infoMessage = null
-                            )
-                        }
-                        onCompletedWithoutSession()
                     }
                 }
                 is AppResult.Error -> {
                     _uiState.update { it.copy(isLoading = false, errorMessage = result.message) }
-                }
-            }
-        }
-    }
-
-    fun recoverPassword(email: String) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
-            when (val result = repository.recoverPassword(email)) {
-                is AppResult.Success -> _uiState.update {
-                    it.copy(isLoading = false, infoMessage = "Se o e-mail existir, enviamos instruções de recuperação.")
-                }
-                is AppResult.Error -> _uiState.update {
-                    it.copy(isLoading = false, errorMessage = result.message)
                 }
             }
         }
@@ -395,17 +432,17 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
 
     fun signOut() {
         viewModelScope.launch {
-            notificationPollingJob?.cancel()
-            notificationPollingJob = null
-            realtimeClient.disconnect()
+            stopRealtimeObservers()
             localNotificationManager.resetSession()
             runCatching { HelpDeskSyncWorker.cancel(getApplication()) }
-            repository.signOut()
+            repository.clearDevicePushOnSignOut()
+            FirebaseCredentialAuthHelper.clearCredentialStateAndSignOut(getApplication(), Firebase.auth)
             _uiState.update {
                 HelpDeskUiState(
                     authState = AuthGateState.Unauthenticated,
                     deviceMetadata = it.deviceMetadata,
                     isOnline = it.isOnline,
+                    realtimeStatus = RealtimeStatus.DISCONNECTED,
                     darkTheme = it.darkTheme,
                     rememberUser = it.rememberUser,
                     rememberedEmail = if (it.rememberUser) it.rememberedEmail else "",
@@ -417,91 +454,159 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun onSessionAuthenticated(session: AuthSession, profile: UserProfile) {
-        // Registra token FCM tanto para usuários aprovados quanto pendentes (ex.: aviso de aprovação de cadastro)
-        syncFcmTokenForSession(session)
+        syncFcmTokenForUser(session.userId)
+        stopRealtimeObservers()
 
         if (profile.status == AccountStatus.APROVADO) {
-            _uiState.update { it.copy(authState = AuthGateState.Authenticated(profile), errorMessage = null) }
-            realtimeClient.connect(session.accessToken)
-            refreshOperationalData(silent = false)
-            startNotificationPolling()
+            _uiState.update {
+                it.copy(
+                    authState = AuthGateState.Authenticated(profile),
+                    realtimeStatus = if (it.isOnline) RealtimeStatus.CONNECTED else RealtimeStatus.DISCONNECTED,
+                    errorMessage = null
+                )
+            }
+            startRealtimeObservers(profile)
+            refreshOperationalData(silent = true)
             if (_uiState.value.rememberUser) {
                 runCatching { HelpDeskSyncWorker.schedule(getApplication()) }
             }
         } else {
-            notificationPollingJob?.cancel()
-            notificationPollingJob = null
-            realtimeClient.disconnect()
-            _uiState.update { it.copy(authState = AuthGateState.RestrictedAccount(profile), errorMessage = null) }
-        }
-    }
-
-    private fun keepSessionAliveAndSyncRealtime() {
-        viewModelScope.launch {
-            when (val res = repository.keepSessionAlive()) {
-                is AppResult.Success -> {
-                    val fresh = res.data ?: return@launch
-                    if (_uiState.value.authState is AuthGateState.Authenticated) {
-                        realtimeClient.updateAccessToken(fresh.accessToken)
-                    }
-                }
-                is AppResult.Error -> {
-                    if (res.isSessionExpired) {
-                        signOut()
-                        _uiState.update { it.copy(errorMessage = res.message) }
+            _uiState.update {
+                it.copy(
+                    authState = AuthGateState.RestrictedAccount(profile),
+                    realtimeStatus = RealtimeStatus.DISCONNECTED,
+                    errorMessage = null
+                )
+            }
+            // Observa próprio perfil para liberar acesso automaticamente ao ser aprovado
+            observerJobs += viewModelScope.launch {
+                repository.observeOwnProfile(profile.id).collect { updated ->
+                    if (updated != null && updated.status == AccountStatus.APROVADO) {
+                        sessionStore.saveCachedProfile(updated)
+                        onSessionAuthenticated(session, updated)
+                    } else if (updated != null) {
+                        _uiState.update { it.copy(authState = AuthGateState.RestrictedAccount(updated)) }
                     }
                 }
             }
         }
     }
 
-    private fun syncFcmTokenForSession(session: AuthSession) {
-        viewModelScope.launch {
-            val token = fcmTokenManager.fetchCurrentToken() ?: return@launch
-            repository.registerFcmDeviceToken(session, token)
-        }
-    }
+    private fun startRealtimeObservers(initialProfile: UserProfile) {
+        stopRealtimeObservers()
 
-    private fun syncFcmTokenForCurrentSession() {
-        viewModelScope.launch {
-            val session = sessionStore.readSession() ?: return@launch
-            val token = fcmTokenManager.fetchCurrentToken() ?: return@launch
-            repository.registerFcmDeviceToken(session, token)
-        }
-    }
-
-    private fun startNotificationPolling() {
-        notificationPollingJob?.cancel()
-        notificationPollingJob = viewModelScope.launch {
-            while (isActive) {
-                delay(20_000)
-                val auth = _uiState.value.authState
-                if (auth !is AuthGateState.Authenticated || !_uiState.value.isOnline) continue
-                // Mantém o token JWT e o canal Realtime sempre renovados antes da expiração
-                when (val alive = repository.keepSessionAlive()) {
-                    is AppResult.Success -> {
-                        alive.data?.let { realtimeClient.updateAccessToken(it.accessToken) }
+        observerJobs += viewModelScope.launch {
+            repository.observeOwnProfile(initialProfile.id).collect { updated ->
+                if (updated != null) {
+                    if (updated.status != AccountStatus.APROVADO) {
+                        stopRealtimeObservers()
+                        _uiState.update { it.copy(authState = AuthGateState.RestrictedAccount(updated)) }
+                    } else {
+                        _uiState.update { it.copy(authState = AuthGateState.Authenticated(updated)) }
                     }
-                    is AppResult.Error -> {
-                        if (alive.isSessionExpired) {
-                            signOut()
-                            _uiState.update { it.copy(errorMessage = alive.message) }
-                            break
+                }
+            }
+        }
+
+        observerJobs += viewModelScope.launch {
+            repository.observeTickets(initialProfile).collect { tickets ->
+                _uiState.update { state ->
+                    val updatedSelected = state.selectedTicket?.let { sel ->
+                        tickets.firstOrNull { it.id == sel.id } ?: sel
+                    }
+                    state.copy(
+                        tickets = tickets,
+                        selectedTicket = updatedSelected,
+                        metrics = repository.computeDashboardMetrics(tickets, state.assets, state.allProfiles)
+                    )
+                }
+            }
+        }
+
+        observerJobs += viewModelScope.launch {
+            repository.observeAssets().collect { assets ->
+                _uiState.update { state ->
+                    state.copy(
+                        assets = assets,
+                        metrics = repository.computeDashboardMetrics(state.tickets, assets, state.allProfiles)
+                    )
+                }
+            }
+        }
+
+        observerJobs += viewModelScope.launch {
+            repository.observeMaintenanceRecords().collect { records ->
+                _uiState.update { it.copy(maintenanceRecords = records) }
+            }
+        }
+
+        observerJobs += viewModelScope.launch {
+            repository.observeNotifications(initialProfile.id).collect { list ->
+                localNotificationManager.syncAndNotify(initialProfile.id, list)
+                _uiState.update { it.copy(notifications = list) }
+            }
+        }
+
+        observerJobs += viewModelScope.launch {
+            repository.observeChatRooms(initialProfile).collect { rooms ->
+                _uiState.update { state ->
+                    state.copy(
+                        chatRooms = rooms,
+                        selectedChatRoom = state.selectedChatRoom?.let { active ->
+                            rooms.firstOrNull { it.id == active.id } ?: active
                         }
-                    }
+                    )
                 }
-                val res = repository.fetchNotifications()
-                if (res is AppResult.Success) {
-                    val previousUnread = _uiState.value.notifications.map { it.id to it.isRead }
-                    val updatedList = res.data
-                    localNotificationManager.syncAndNotify(auth.profile.id, updatedList)
-                    _uiState.update { it.copy(notifications = updatedList) }
-                    if (updatedList.map { it.id to it.isRead } != previousUnread && updatedList.any { !it.isRead }) {
-                        refreshOperationalData(silent = true)
+            }
+        }
+
+        observerJobs += viewModelScope.launch {
+            repository.observeDevices(initialProfile).collect { devices ->
+                _uiState.update { it.copy(userDevices = devices) }
+            }
+        }
+
+        if (RbacPolicy.canAttendTickets(initialProfile) || RbacPolicy.canViewReports(initialProfile)) {
+            observerJobs += viewModelScope.launch {
+                repository.observeAllProfiles().collect { profiles ->
+                    _uiState.update { state ->
+                        state.copy(
+                            allProfiles = profiles,
+                            metrics = repository.computeDashboardMetrics(state.tickets, state.assets, profiles)
+                        )
                     }
                 }
             }
         }
+
+        if (RbacPolicy.canAccessAdminPanel(initialProfile)) {
+            observerJobs += viewModelScope.launch {
+                repository.observeAuditLogs().collect { logs ->
+                    _uiState.update { it.copy(auditLogs = logs) }
+                }
+            }
+        }
+    }
+
+    private fun stopRealtimeObservers() {
+        observerJobs.forEach { it.cancel() }
+        observerJobs.clear()
+        ticketDetailListenerJob?.cancel()
+        ticketDetailListenerJob = null
+        chatRoomListenerJob?.cancel()
+        chatRoomListenerJob = null
+    }
+
+    private fun syncFcmTokenForUser(uid: String) {
+        viewModelScope.launch {
+            val token = fcmTokenManager.fetchCurrentToken() ?: return@launch
+            repository.registerFcmDeviceToken(uid, token)
+        }
+    }
+
+    private fun syncFcmTokenForCurrentUser() {
+        val uid = repository.currentFirebaseUser()?.uid ?: return
+        syncFcmTokenForUser(uid)
     }
 
     fun refreshOperationalData(silent: Boolean = false) {
@@ -509,14 +614,12 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             if (!silent) _uiState.update { it.copy(isRefreshing = true, errorMessage = null) }
 
-            val ticketsRes = repository.fetchTickets()
+            val ticketsRes = repository.fetchTickets(profile)
             val assetsRes = repository.fetchAssets()
             val maintenanceRes = repository.fetchMaintenanceRecords()
-            val notifRes = repository.fetchNotifications()
-            val chatRoomsRes = repository.fetchChatRooms()
-            val devicesRes = repository.fetchDevices(
-                userIdFilter = if (RbacPolicy.canAccessAdminPanel(profile)) null else profile.id
-            )
+            val notifRes = repository.fetchNotifications(profile.id)
+            val chatRoomsRes = repository.fetchChatRooms(profile)
+            val devicesRes = repository.fetchDevices(profile)
             val profilesRes = if (RbacPolicy.canAttendTickets(profile) || RbacPolicy.canViewReports(profile)) {
                 repository.fetchAllProfiles()
             } else {
@@ -531,12 +634,6 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
             val firstError = listOf(ticketsRes, assetsRes, maintenanceRes, notifRes, chatRoomsRes, devicesRes, profilesRes, auditRes)
                 .filterIsInstance<AppResult.Error>()
                 .firstOrNull()
-
-            if (firstError?.isSessionExpired == true) {
-                signOut()
-                _uiState.update { it.copy(errorMessage = firstError.message) }
-                return@launch
-            }
 
             val tickets = (ticketsRes as? AppResult.Success)?.data ?: _uiState.value.tickets
             val assets = (assetsRes as? AppResult.Success)?.data ?: _uiState.value.assets
@@ -576,6 +673,17 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun loadTicketDetails(ticketId: String) {
+        val profile = _uiState.value.currentProfile ?: return
+        ticketDetailListenerJob?.cancel()
+        ticketDetailListenerJob = viewModelScope.launch {
+            repository.observeTicketComments(ticketId, profile).collect { comments ->
+                _uiState.update { state ->
+                    if (state.selectedTicket?.id == ticketId) {
+                        state.copy(selectedTicketComments = comments)
+                    } else state
+                }
+            }
+        }
         viewModelScope.launch {
             val cached = _uiState.value.tickets.firstOrNull { it.id == ticketId }
             _uiState.update {
@@ -588,9 +696,9 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                 )
             }
             val remoteTicket = (repository.fetchTicketById(ticketId) as? AppResult.Success)?.data
-            val comments = (repository.fetchTicketComments(ticketId) as? AppResult.Success)?.data.orEmpty()
-            val history = (repository.fetchTicketHistory(ticketId) as? AppResult.Success)?.data.orEmpty()
-            val attachments = (repository.fetchTicketAttachments(ticketId) as? AppResult.Success)?.data.orEmpty()
+            val comments = (repository.fetchTicketComments(ticketId, profile) as? AppResult.Success)?.data.orEmpty()
+            val history = (repository.fetchTicketHistory(ticketId, profile) as? AppResult.Success)?.data.orEmpty()
+            val attachments = (repository.fetchTicketAttachments(ticketId, profile) as? AppResult.Success)?.data.orEmpty()
             _uiState.update { state ->
                 val resolved = remoteTicket ?: state.tickets.firstOrNull { it.id == ticketId }
                 val updatedTickets = if (remoteTicket != null && state.tickets.none { it.id == remoteTicket.id }) {
@@ -653,6 +761,7 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                                         val uploadRes = repository.uploadTicketAttachment(
                                             profile = profile,
                                             ticketId = created.id,
+                                            ticketRequesterId = created.requesterId,
                                             originalFileName = payload.fileName,
                                             mimeType = payload.mimeType,
                                             bytes = payload.bytes
@@ -667,39 +776,15 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                         val infoMsg = if (failedUploads == 0) {
                             "Chamado ${created.protocol} aberto com sucesso."
                         } else {
-                            "Chamado ${created.protocol} aberto, mas $failedUploads anexo(s) não pôde(ram) ser enviado(s)."
+                            "Chamado ${created.protocol} aberto, mas $failedUploads anexo(s) não pôde(ram) ser salvo(s) (limite 550 KB)."
                         }
                         _uiState.update { it.copy(isLoading = false, infoMessage = infoMsg) }
-                        refreshOperationalData(silent = true)
                         onSuccess(created)
                     }
                     is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
                 }
             } finally {
                 isSubmittingTicket = false
-            }
-        }
-    }
-
-    fun changePassword(newPassword: String, onSuccess: () -> Unit) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            when (val res = repository.changePassword(newPassword)) {
-                is AppResult.Success -> {
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            infoMessage = "Senha atualizada com sucesso."
-                        )
-                    }
-                    onSuccess()
-                }
-                is AppResult.Error -> {
-                    if (res.isSessionExpired) {
-                        signOut()
-                    }
-                    _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
-                }
             }
         }
     }
@@ -711,7 +796,6 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
             when (val res = repository.updateTicketStatus(profile, ticket, newStatus, solution)) {
                 is AppResult.Success -> {
                     _uiState.update { it.copy(isLoading = false, infoMessage = "Status alterado para ${newStatus.label}.") }
-                    refreshOperationalData(silent = true)
                     loadTicketDetails(ticket.id)
                 }
                 is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
@@ -726,7 +810,6 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
             when (val res = repository.assignTechnician(profile, ticket, techId, techName)) {
                 is AppResult.Success -> {
                     _uiState.update { it.copy(isLoading = false, infoMessage = "Chamado atribuído a $techName.") }
-                    refreshOperationalData(silent = true)
                     loadTicketDetails(ticket.id)
                 }
                 is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
@@ -740,7 +823,6 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
             when (val res = repository.deleteTicket(ticketId)) {
                 is AppResult.Success -> {
                     _uiState.update { it.copy(isLoading = false, infoMessage = "Chamado excluído.") }
-                    refreshOperationalData(silent = true)
                     onDeleted()
                 }
                 is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
@@ -750,10 +832,13 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
 
     fun addTicketComment(ticketId: String, content: String, isInternal: Boolean) {
         val profile = _uiState.value.currentProfile ?: return
+        val ticketRequesterId = _uiState.value.selectedTicket?.requesterId
+            ?: _uiState.value.tickets.firstOrNull { it.id == ticketId }?.requesterId
+            ?: profile.id
         if (content.isBlank()) return
         viewModelScope.launch {
-            when (val res = repository.addTicketComment(profile, ticketId, content, isInternal)) {
-                is AppResult.Success -> loadTicketDetails(ticketId)
+            when (val res = repository.addTicketComment(profile, ticketId, ticketRequesterId, content, isInternal)) {
+                is AppResult.Success -> Unit
                 is AppResult.Error -> _uiState.update { it.copy(errorMessage = res.message) }
             }
         }
@@ -761,13 +846,23 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
 
     fun uploadAttachmentFromUri(ticketId: String, uri: Uri) {
         val profile = _uiState.value.currentProfile ?: return
+        val ticketRequesterId = _uiState.value.selectedTicket?.requesterId
+            ?: _uiState.value.tickets.firstOrNull { it.id == ticketId }?.requesterId
+            ?: profile.id
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             val context = getApplication<Application>()
             val result = withContext(Dispatchers.IO) {
                 val payload = readUriPayload(context, uri)
                     ?: return@withContext AppResult.Error("Não foi possível ler o arquivo selecionado.")
-                repository.uploadTicketAttachment(profile, ticketId, payload.fileName, payload.mimeType, payload.bytes)
+                repository.uploadTicketAttachment(
+                    profile = profile,
+                    ticketId = ticketId,
+                    ticketRequesterId = ticketRequesterId,
+                    originalFileName = payload.fileName,
+                    mimeType = payload.mimeType,
+                    bytes = payload.bytes
+                )
             }
             when (result) {
                 is AppResult.Success -> {
@@ -822,7 +917,6 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
             )) {
                 is AppResult.Success -> {
                     _uiState.update { it.copy(isLoading = false, infoMessage = "Equipamento ${res.data.patrimonyCode} cadastrado.") }
-                    refreshOperationalData(silent = true)
                     onSuccess()
                 }
                 is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
@@ -833,10 +927,7 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
     fun updateAssetStatus(assetId: String, status: AssetStatus, condition: AssetCondition) {
         viewModelScope.launch {
             when (val res = repository.updateAssetStatus(assetId, status, condition)) {
-                is AppResult.Success -> {
-                    _uiState.update { it.copy(infoMessage = "Situação do equipamento atualizada.") }
-                    refreshOperationalData(silent = true)
-                }
+                is AppResult.Success -> _uiState.update { it.copy(infoMessage = "Situação do equipamento atualizada.") }
                 is AppResult.Error -> _uiState.update { it.copy(errorMessage = res.message) }
             }
         }
@@ -860,7 +951,6 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
             )) {
                 is AppResult.Success -> {
                     _uiState.update { it.copy(isLoading = false, infoMessage = "Registro de manutenção salvo.") }
-                    refreshOperationalData(silent = true)
                     onSuccess()
                 }
                 is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
@@ -874,24 +964,24 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                 state.copy(notifications = state.notifications.map { if (it.id == id) it.copy(isRead = true) else it })
             }
             repository.markNotificationOpened(id)
-            refreshOperationalData(silent = true)
         }
     }
 
     fun markAllNotificationsRead() {
+        val uid = _uiState.value.currentProfile?.id ?: return
         viewModelScope.launch {
             _uiState.update { state ->
                 state.copy(notifications = state.notifications.map { it.copy(isRead = true) })
             }
-            repository.markAllNotificationsRead()
-            refreshOperationalData(silent = true)
+            repository.markAllNotificationsRead(uid)
         }
     }
 
     fun clearReadNotifications() {
+        val uid = _uiState.value.currentProfile?.id ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            when (val res = repository.clearReadNotifications()) {
+            when (val res = repository.clearReadNotifications(uid)) {
                 is AppResult.Success -> {
                     _uiState.update {
                         it.copy(
@@ -900,7 +990,6 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                             notifications = it.notifications.filterNot { n -> n.isRead }
                         )
                     }
-                    refreshOperationalData(silent = true)
                 }
                 is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
             }
@@ -914,9 +1003,10 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
         targetUserId: String? = null,
         onSuccess: () -> Unit = {}
     ) {
+        val actor = _uiState.value.currentProfile ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            when (val res = repository.sendAdminNotification(title, message, targetScope, targetUserId)) {
+            when (val res = repository.sendAdminNotification(actor, title, message, targetScope, targetUserId)) {
                 is AppResult.Success -> {
                     _uiState.update {
                         it.copy(
@@ -924,7 +1014,6 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                             infoMessage = "Aviso enviado para ${res.data} destinatário(s)."
                         )
                     }
-                    refreshOperationalData(silent = true)
                     onSuccess()
                 }
                 is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
@@ -935,10 +1024,7 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
     fun revokeOwnDevice(deviceId: String) {
         viewModelScope.launch {
             when (val res = repository.revokeOwnDevice(deviceId)) {
-                is AppResult.Success -> {
-                    _uiState.update { it.copy(infoMessage = "Dispositivo revogado.") }
-                    refreshOperationalData(silent = true)
-                }
+                is AppResult.Success -> _uiState.update { it.copy(infoMessage = "Dispositivo revogado.") }
                 is AppResult.Error -> _uiState.update { it.copy(errorMessage = res.message) }
             }
         }
@@ -951,9 +1037,10 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
         deviceId: String? = null,
         reason: String? = null
     ) {
+        val actor = _uiState.value.currentProfile ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            when (val res = repository.executeAdminAction(action, targetUserId, newRole, deviceId, reason)) {
+            when (val res = repository.executeAdminAction(actor, action, targetUserId, newRole, deviceId, reason)) {
                 is AppResult.Success -> {
                     val feedback = when (action) {
                         "DELETE_USER" -> "Usuário excluído permanentemente e auditado."
@@ -965,7 +1052,6 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                         else -> "Ação administrativa executada e auditada."
                     }
                     _uiState.update { it.copy(isLoading = false, infoMessage = feedback) }
-                    refreshOperationalData(silent = true)
                 }
                 is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
             }
@@ -973,12 +1059,12 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun updateUserRank(targetUserId: String, newRank: MilitaryRank) {
+        val actor = _uiState.value.currentProfile ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            when (val res = repository.updateUserRank(targetUserId, newRank)) {
-                is AppResult.Success -> {
-                    _uiState.update { it.copy(isLoading = false, infoMessage = "Identificação atualizada para ${newRank.code} e auditada.") }
-                    refreshOperationalData(silent = true)
+            when (val res = repository.updateUserRank(actor, targetUserId, newRank)) {
+                is AppResult.Success -> _uiState.update {
+                    it.copy(isLoading = false, infoMessage = "Identificação atualizada para ${newRank.code} e auditada.")
                 }
                 is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
             }
@@ -986,11 +1072,12 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun addSector(name: String) {
+        val actor = _uiState.value.currentProfile ?: return
         val clean = name.trim()
         if (clean.length < 2) return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            when (val res = repository.manageSector(action = "CREATE", name = clean)) {
+            when (val res = repository.manageSector(actor, action = "ADD", name = clean)) {
                 is AppResult.Success -> {
                     _uiState.update { it.copy(isLoading = false, infoMessage = "Setor \"$clean\" adicionado ao catálogo.") }
                     refreshCatalogs()
@@ -1001,9 +1088,10 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun toggleSector(sector: SectorOption) {
+        val actor = _uiState.value.currentProfile ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            when (val res = repository.manageSector(action = "TOGGLE", name = sector.name, sectorId = sector.id)) {
+            when (val res = repository.manageSector(actor, action = "TOGGLE", name = sector.name, sectorId = sector.id)) {
                 is AppResult.Success -> {
                     _uiState.update { it.copy(isLoading = false, infoMessage = "Setor \"${sector.name}\" atualizado.") }
                     refreshCatalogs()
@@ -1014,9 +1102,10 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun deleteSector(sector: SectorOption) {
+        val actor = _uiState.value.currentProfile ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            when (val res = repository.manageSector(action = "DELETE", name = sector.name, sectorId = sector.id)) {
+            when (val res = repository.manageSector(actor, action = "DELETE", name = sector.name, sectorId = sector.id)) {
                 is AppResult.Success -> {
                     _uiState.update { it.copy(isLoading = false, infoMessage = "Setor \"${sector.name}\" removido.") }
                     refreshCatalogs()
@@ -1027,10 +1116,11 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun toggleRankActive(rank: RankCatalogItem) {
+        val actor = _uiState.value.currentProfile ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             val next = !rank.isActive
-            when (val res = repository.toggleRankActive(rank.code, next)) {
+            when (val res = repository.toggleRankActive(actor, rank, next)) {
                 is AppResult.Success -> {
                     _uiState.update {
                         it.copy(
@@ -1161,61 +1251,32 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
         downloadUrl: String,
         releaseNotes: String,
         isMandatory: Boolean,
+        sha256Checksum: String? = null,
         onSuccess: () -> Unit = {}
     ) {
+        val actor = _uiState.value.currentProfile ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            when (val res = repository.publishAppRelease(versionCode, versionName, downloadUrl, releaseNotes, isMandatory)) {
+            when (val res = repository.publishAppRelease(
+                actor = actor,
+                versionCode = versionCode,
+                versionName = versionName,
+                downloadUrl = downloadUrl,
+                releaseNotes = releaseNotes,
+                isMandatory = isMandatory,
+                sha256Checksum = sha256Checksum
+            )) {
                 is AppResult.Success -> {
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            infoMessage = "Atualização v$versionName (build $versionCode) publicada! Todos os celulares foram notificados."
+                            infoMessage = "Atualização v$versionName (build $versionCode) publicada!"
                         )
                     }
                     checkForAppUpdate(userInitiated = false)
-                    refreshOperationalData(silent = true)
                     onSuccess()
                 }
                 is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
-            }
-        }
-    }
-
-    fun uploadAndPublishAppRelease(
-        fileName: String,
-        bytes: ByteArray,
-        versionCode: Int,
-        versionName: String,
-        releaseNotes: String,
-        isMandatory: Boolean,
-        onSuccess: () -> Unit = {}
-    ) {
-        val profile = _uiState.value.currentProfile ?: run {
-            _uiState.update { it.copy(errorMessage = "Perfil não carregado.") }
-            return
-        }
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = "Enviando APK para o Supabase Storage...") }
-            when (val uploadRes = repository.uploadAppReleaseApk(profile, fileName, bytes)) {
-                is AppResult.Success -> {
-                    val publicUrl = uploadRes.data
-                    when (val pubRes = repository.publishAppRelease(versionCode, versionName, publicUrl, releaseNotes, isMandatory)) {
-                        is AppResult.Success -> {
-                            _uiState.update {
-                                it.copy(
-                                    isLoading = false,
-                                    infoMessage = "APK enviado e versão v$versionName publicada! Notificações enviadas a todos os usuários."
-                                )
-                            }
-                            checkForAppUpdate(userInitiated = false)
-                            refreshOperationalData(silent = true)
-                            onSuccess()
-                        }
-                        is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = pubRes.message) }
-                    }
-                }
-                is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = uploadRes.message) }
             }
         }
     }
@@ -1265,7 +1326,6 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                         )
                     }
                     onSuccess()
-                    refreshOperationalData(silent = true)
                 }
                 is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
             }
@@ -1289,40 +1349,18 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private fun refreshActiveConversationSilently() {
-        val activeTicketId = _uiState.value.selectedTicket?.id
-        val activeRoomId = _uiState.value.selectedChatRoom?.id
-        viewModelScope.launch {
-            if (!activeTicketId.isNullOrBlank()) {
-                val comments = (repository.fetchTicketComments(activeTicketId) as? AppResult.Success)?.data
-                if (comments != null) {
-                    _uiState.update { state ->
-                        if (state.selectedTicket?.id == activeTicketId) {
-                            state.copy(selectedTicketComments = comments)
-                        } else {
-                            state
-                        }
-                    }
-                }
-            }
-            if (!activeRoomId.isNullOrBlank()) {
-                val room = (repository.fetchChatRoomById(activeRoomId) as? AppResult.Success)?.data
-                val messages = (repository.fetchChatMessages(activeRoomId) as? AppResult.Success)?.data
+    fun loadChatRoom(roomId: String, silent: Boolean = false) {
+        val profile = _uiState.value.currentProfile ?: return
+        chatRoomListenerJob?.cancel()
+        chatRoomListenerJob = viewModelScope.launch {
+            repository.observeChatMessages(roomId, profile).collect { messages ->
                 _uiState.update { state ->
-                    if (state.selectedChatRoom?.id == activeRoomId) {
-                        state.copy(
-                            selectedChatRoom = room ?: state.selectedChatRoom,
-                            selectedChatMessages = messages ?: state.selectedChatMessages
-                        )
-                    } else {
-                        state
-                    }
+                    if (state.selectedChatRoom?.id == roomId) {
+                        state.copy(selectedChatMessages = messages, isLoadingChatMessages = false)
+                    } else state
                 }
             }
         }
-    }
-
-    fun loadChatRoom(roomId: String, silent: Boolean = false) {
         viewModelScope.launch {
             val cached = _uiState.value.chatRooms.firstOrNull { it.id == roomId }
             if (!silent) {
@@ -1335,7 +1373,7 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                 }
             }
             val remoteRoom = (repository.fetchChatRoomById(roomId) as? AppResult.Success)?.data
-            val msgRes = repository.fetchChatMessages(roomId)
+            val msgRes = repository.fetchChatMessages(roomId, profile)
             val messages = (msgRes as? AppResult.Success)?.data
             val errMsg = (msgRes as? AppResult.Error)?.message
             _uiState.update { state ->
@@ -1361,6 +1399,8 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun clearSelectedChatRoom() {
+        chatRoomListenerJob?.cancel()
+        chatRoomListenerJob = null
         _uiState.update { it.copy(selectedChatRoom = null, selectedChatMessages = emptyList()) }
     }
 
@@ -1554,8 +1594,7 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         updateDownloadJob?.cancel()
-        notificationPollingJob?.cancel()
-        realtimeClient.disconnect()
+        stopRealtimeObservers()
         super.onCleared()
     }
 }

@@ -24,11 +24,40 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isBootstrapSuperAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email == 'anderbloxbr@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
     function isAdmin() {
       return isSignedIn() && (
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (request.auth.token.email == 'anderbloxbr@gmail.com' && request.auth.token.email_verified == true)
+        isBootstrapSuperAdmin()
       );
+    }
+
+    function isStaff() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/staff/$(request.auth.uid)) ||
+        isAdmin()
+      );
+    }
+
+    function isOperationalStaff() {
+      return isSignedIn() && (
+        isAdmin() ||
+        (exists(/databases/$(database)/documents/staff/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.operational == true)
+      );
+    }
+
+    function isMigratedOwner(emailHash) {
+      return isSignedIn() &&
+        isValidId(emailHash) &&
+        request.auth.token.email_verified == true &&
+        exists(/databases/$(database)/documents/migrated_profiles/$(emailHash)) &&
+        get(/databases/$(database)/documents/migrated_profiles/$(emailHash)).data.email == request.auth.token.email;
     }
 
     function isValidBoundedUidList(list) {
@@ -40,28 +69,131 @@ service cloud.firestore {
         list[0].size() <= 128;
     }
 
-    // --- VALIDATION BLUEPRINTS ---
-    function isValidChatProfile(data) {
-      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
-        (!('sector' in data) || (data.sector is string && data.sector.size() <= 80)) &&
-        (!('roleLabel' in data) || (data.roleLabel is string && data.roleLabel.size() <= 40)) &&
+    // --- DOMAIN VALIDATORS ---
+    function isValidProfile(data) {
+      return data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
+        (!('warName' in data) || (data.warName is string && data.warName.size() <= 60)) &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 160 &&
+        data.bondType in ['MILITAR', 'SERVIDOR_CIVIL', 'TERCEIRIZADO'] &&
+        data.rankCode is string && data.rankCode.size() >= 1 && data.rankCode.size() <= 30 &&
+        data.sector is string && data.sector.size() >= 2 && data.sector.size() <= 100 &&
+        data.role in ['SUPERADMIN', 'ADMINISTRADOR', 'TECNICO', 'USUARIO', 'CONSULTA'] &&
+        data.status in ['PENDENTE', 'APROVADO', 'REJEITADO', 'SUSPENSO'] &&
+        (!('legacyUserId' in data) || (data.legacyUserId is string && data.legacyUserId.size() <= 128)) &&
+        (!('migratedEmailHash' in data) || (data.migratedEmailHash is string && isValidId(data.migratedEmailHash))) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidTicket(data) {
+      return data.protocol is string && data.protocol.size() >= 4 && data.protocol.size() <= 40 &&
+        data.requesterId is string && data.requesterId.size() >= 1 && data.requesterId.size() <= 128 &&
+        (!('requesterEmail' in data) || (data.requesterEmail is string && data.requesterEmail.size() <= 160)) &&
+        data.requesterName is string && data.requesterName.size() >= 2 && data.requesterName.size() <= 120 &&
+        data.requesterRankCode is string && data.requesterRankCode.size() >= 1 && data.requesterRankCode.size() <= 30 &&
+        data.requesterRankLevel is int && data.requesterRankLevel >= 0 && data.requesterRankLevel <= 500 &&
+        data.sector is string && data.sector.size() >= 2 && data.sector.size() <= 100 &&
+        data.location is string && data.location.size() >= 2 && data.location.size() <= 120 &&
+        data.title is string && data.title.size() >= 4 && data.title.size() <= 160 &&
+        data.description is string && data.description.size() >= 4 && data.description.size() <= 3000 &&
+        data.category is string && data.category.size() >= 2 && data.category.size() <= 60 &&
+        data.priority in ['Baixa', 'Media', 'Alta', 'Critica'] &&
+        data.status in ['Aberto', 'Aguardando atendimento', 'Em andamento', 'Aguardando usuario', 'Aguardando terceiro', 'Resolvido', 'Encerrado', 'Cancelado'] &&
+        (!('assetId' in data) || (data.assetId is string && data.assetId.size() <= 128)) &&
+        (!('assetLabel' in data) || (data.assetLabel is string && data.assetLabel.size() <= 180)) &&
+        (!('assignedTechnicianId' in data) || (data.assignedTechnicianId is string && data.assignedTechnicianId.size() <= 128)) &&
+        (!('assignedTechnicianName' in data) || (data.assignedTechnicianName is string && data.assignedTechnicianName.size() <= 120)) &&
+        (!('slaDeadline' in data) || (data.slaDeadline is string && data.slaDeadline.size() <= 60)) &&
+        (!('solutionApplied' in data) || (data.solutionApplied is string && data.solutionApplied.size() <= 2000)) &&
+        data.queueScore is int && data.queueScore >= 0 && data.queueScore <= 2000 &&
+        data.openedAt is timestamp && data.openedAt <= request.time &&
+        (!('closedAt' in data) || (data.closedAt is timestamp && data.closedAt <= request.time)) &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTicketComment(data, ticketId) {
+      return data.ticketId is string && data.ticketId == ticketId && isValidId(data.ticketId) &&
+        data.requesterId is string && data.requesterId.size() >= 1 && data.requesterId.size() <= 128 &&
+        data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120 &&
+        data.authorRole in ['SUPERADMIN', 'ADMINISTRADOR', 'TECNICO', 'USUARIO', 'CONSULTA'] &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 2000 &&
+        data.internal is bool &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidTicketHistory(data, ticketId) {
+      return data.ticketId is string && data.ticketId == ticketId && isValidId(data.ticketId) &&
+        data.requesterId is string && data.requesterId.size() >= 1 && data.requesterId.size() <= 128 &&
+        data.actorId is string && data.actorId.size() >= 1 && data.actorId.size() <= 128 &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
+        data.action is string && data.action.size() >= 2 && data.action.size() <= 120 &&
+        (!('previousValue' in data) || (data.previousValue is string && data.previousValue.size() <= 200)) &&
+        (!('newValue' in data) || (data.newValue is string && data.newValue.size() <= 200)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidTicketAttachment(data, ticketId) {
+      return data.ticketId is string && data.ticketId == ticketId && isValidId(data.ticketId) &&
+        data.requesterId is string && data.requesterId.size() >= 1 && data.requesterId.size() <= 128 &&
+        data.uploadedBy is string && data.uploadedBy.size() >= 1 && data.uploadedBy.size() <= 128 &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 120 &&
+        (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 240)) &&
+        data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'] &&
+        data.sizeBytes is int && data.sizeBytes > 0 && data.sizeBytes <= 600000 &&
+        (!('inlineBase64' in data) || (data.inlineBase64 is string && data.inlineBase64.size() <= 820000)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidAsset(data) {
+      return data.patrimonyCode is string && data.patrimonyCode.size() >= 2 && data.patrimonyCode.size() <= 60 &&
+        data.identification is string && data.identification.size() >= 2 && data.identification.size() <= 120 &&
+        data.assetType is string && data.assetType.size() >= 2 && data.assetType.size() <= 40 &&
+        data.manufacturer is string && data.manufacturer.size() >= 1 && data.manufacturer.size() <= 80 &&
+        data.model is string && data.model.size() >= 1 && data.model.size() <= 80 &&
+        (!('serialNumber' in data) || (data.serialNumber is string && data.serialNumber.size() <= 80)) &&
+        data.location is string && data.location.size() >= 2 && data.location.size() <= 100 &&
+        data.responsibleName is string && data.responsibleName.size() >= 2 && data.responsibleName.size() <= 100 &&
+        data.conditionState in ['Novo', 'Bom', 'Regular', 'Desgastado', 'Inservível'] &&
+        data.status in ['Ativo', 'Em Manutenção', 'Reserva', 'Baixado'] &&
+        (!('warrantyUntil' in data) || (data.warrantyUntil is string && data.warrantyUntil.size() <= 40)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMaintenance(data) {
+      return data.assetId is string && isValidId(data.assetId) &&
+        data.assetPatrimony is string && data.assetPatrimony.size() >= 2 && data.assetPatrimony.size() <= 60 &&
+        data.maintenanceType in ['Preventiva', 'Corretiva', 'Upgrade', 'Inspeção'] &&
+        data.description is string && data.description.size() >= 4 && data.description.size() <= 1500 &&
+        data.technicianId is string && data.technicianId.size() >= 1 && data.technicianId.size() <= 128 &&
+        data.technicianName is string && data.technicianName.size() >= 2 && data.technicianName.size() <= 120 &&
+        data.status in ['Agendada', 'Em andamento', 'Concluída', 'Cancelada'] &&
+        (!('partsUsed' in data) || (data.partsUsed is string && data.partsUsed.size() <= 500)) &&
+        (!('observations' in data) || (data.observations is string && data.observations.size() <= 1000)) &&
+        (!('result' in data) || (data.result is string && data.result.size() <= 500)) &&
+        data.performedAt is timestamp && data.performedAt <= request.time;
+    }
+
     function isValidChatRoom(data) {
       return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 160)) &&
+        data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120 &&
         data.channelType in ['TICKET', 'SUPPORT_DESK', 'STI_TEAM'] &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
         (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 180)) &&
+        (!('sector' in data) || (data.sector is string && data.sector.size() <= 100)) &&
+        (!('assignedStaffId' in data) || (data.assignedStaffId is string && data.assignedStaffId.size() <= 128)) &&
+        (!('assignedStaffName' in data) || (data.assignedStaffName is string && data.assignedStaffName.size() <= 120)) &&
         (!('ticketId' in data) || (data.ticketId is string && data.ticketId.size() <= 128 && (data.ticketId.size() == 0 || data.ticketId.matches('^[a-zA-Z0-9_\\-]+$')))) &&
         (!('ticketCode' in data) || (data.ticketCode is string && data.ticketCode.size() <= 40)) &&
         data.status in ['OPEN', 'CLOSED'] &&
         isValidBoundedUidList(data.memberUids) &&
         data.ownerUid in data.memberUids &&
         (!('lastMessagePreview' in data) || (data.lastMessagePreview is string && data.lastMessagePreview.size() <= 200)) &&
-        (!('lastMessageSender' in data) || (data.lastMessageSender is string && data.lastMessageSender.size() <= 80)) &&
+        (!('lastMessageSender' in data) || (data.lastMessageSender is string && data.lastMessageSender.size() <= 120)) &&
+        (!('lastMessageAt' in data) || (data.lastMessageAt is timestamp && data.lastMessageAt <= request.time)) &&
         data.messageCount is int && data.messageCount >= 0 &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -70,8 +202,8 @@ service cloud.firestore {
     function isValidChatMessage(data, roomId) {
       return data.roomId is string && data.roomId == roomId && isValidId(data.roomId) &&
         data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
-        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
-        (!('senderRoleLabel' in data) || (data.senderRoleLabel is string && data.senderRoleLabel.size() <= 40)) &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120 &&
+        data.senderRole in ['SUPERADMIN', 'ADMINISTRADOR', 'TECNICO', 'USUARIO', 'CONSULTA'] &&
         data.body is string && data.body.size() >= 1 && data.body.size() <= 1500 &&
         data.internalNote is bool &&
         isValidBoundedUidList(data.memberUids) &&
@@ -79,104 +211,367 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    // --- ADMINS (server-managed only) ---
+    function isValidNotification(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        (!('userEmail' in data) || (data.userEmail is string && data.userEmail.size() <= 160)) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 600 &&
+        data.eventType is string && data.eventType.size() >= 2 && data.eventType.size() <= 60 &&
+        (!('referenceId' in data) || (data.referenceId is string && data.referenceId.size() <= 128)) &&
+        data.read is bool &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidUserDevice(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.installationUuid is string && data.installationUuid.size() >= 4 && data.installationUuid.size() <= 128 &&
+        data.manufacturer is string && data.manufacturer.size() >= 1 && data.manufacturer.size() <= 80 &&
+        data.model is string && data.model.size() >= 1 && data.model.size() <= 80 &&
+        data.androidVersion is string && data.androidVersion.size() >= 1 && data.androidVersion.size() <= 40 &&
+        data.apiLevel is int && data.apiLevel >= 21 && data.apiLevel <= 60 &&
+        data.appVersion is string && data.appVersion.size() >= 1 && data.appVersion.size() <= 40 &&
+        (!('fcmToken' in data) || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
+        data.revoked is bool &&
+        data.firstRegisteredAt is timestamp && data.firstRegisteredAt <= request.time &&
+        data.lastSeenAt is timestamp && data.lastSeenAt <= request.time;
+    }
+
+    function isValidAuditLog(data) {
+      return data.actorId is string && data.actorId.size() >= 1 && data.actorId.size() <= 128 &&
+        data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160 &&
+        data.action is string && data.action.size() >= 2 && data.action.size() <= 80 &&
+        data.entityType is string && data.entityType.size() >= 2 && data.entityType.size() <= 60 &&
+        (!('entityId' in data) || (data.entityId is string && data.entityId.size() <= 128)) &&
+        data.details is string && data.details.size() >= 1 && data.details.size() <= 1000 &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // --- ROLE & ACCESS REGISTRY ---
     match /admins/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
-      allow list, create, update, delete: if false;
-    }
-
-    // --- CHAT PROFILES (strictly owner-scoped) ---
-    match /chat_profiles/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-
-      allow create: if isSignedIn() &&
-        isValidId(userId) &&
-        request.auth.uid == userId &&
-        incoming().userId == request.auth.uid &&
-        incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['userId', 'displayName', 'sector', 'roleLabel', 'createdAt', 'updatedAt']) &&
-        isValidChatProfile(incoming());
-
-      allow update: if isSignedIn() &&
-        isValidId(userId) &&
-        isValidChatProfile(incoming()) &&
-        request.auth.uid == userId &&
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(userId) &&
+        incoming().keys().hasAll(['userId', 'role', 'grantedAt']) &&
+        incoming().keys().hasOnly(['userId', 'role', 'grantedAt']) &&
+        incoming().userId == userId &&
+        incoming().role in ['ADMINISTRADOR', 'SUPERADMIN'] &&
+        incoming().grantedAt is timestamp && incoming().grantedAt <= request.time &&
+        (
+          isAdmin() ||
+          (request.auth.uid == userId && isBootstrapSuperAdmin()) ||
+          (request.auth.uid == userId &&
+            exists(/databases/$(database)/documents/profiles/$(userId)) &&
+            get(/databases/$(database)/documents/profiles/$(userId)).data.role in ['ADMINISTRADOR', 'SUPERADMIN'] &&
+            get(/databases/$(database)/documents/profiles/$(userId)).data.status == 'APROVADO')
+        );
+      allow update: if isAdmin() && isValidId(userId) &&
         incoming().userId == existing().userId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'sector', 'roleLabel', 'updatedAt']);
-
-      allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+        incoming().role in ['ADMINISTRADOR', 'SUPERADMIN'] &&
+        incoming().grantedAt is timestamp && incoming().grantedAt <= request.time;
+      allow delete: if isAdmin() && isValidId(userId);
     }
 
-    // --- CHAT ROOMS ---
+    match /staff/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isSignedIn() && isValidId(userId) &&
+        incoming().keys().hasAll(['userId', 'role', 'operational', 'grantedAt']) &&
+        incoming().keys().hasOnly(['userId', 'role', 'operational', 'grantedAt']) &&
+        incoming().userId == userId &&
+        incoming().role in ['TECNICO', 'CONSULTA', 'ADMINISTRADOR', 'SUPERADMIN'] &&
+        incoming().operational is bool &&
+        incoming().grantedAt is timestamp && incoming().grantedAt <= request.time &&
+        (
+          isAdmin() ||
+          (request.auth.uid == userId && isBootstrapSuperAdmin()) ||
+          (request.auth.uid == userId &&
+            exists(/databases/$(database)/documents/profiles/$(userId)) &&
+            get(/databases/$(database)/documents/profiles/$(userId)).data.role == incoming().role &&
+            get(/databases/$(database)/documents/profiles/$(userId)).data.status == 'APROVADO')
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // --- MIGRATED SUPABASE PROFILES (Written offline via Admin SDK) ---
+    match /migrated_profiles/{emailHash} {
+      allow get: if isSignedIn() && isValidId(emailHash) && (
+        isAdmin() ||
+        resource == null ||
+        (request.auth.token.email_verified == true && resource.data.email == request.auth.token.email)
+      );
+      allow list: if isAdmin();
+      allow create: if false;
+      allow update: if isSignedIn() && isValidId(emailHash) &&
+        request.auth.token.email_verified == true &&
+        existing().email == request.auth.token.email &&
+        existing().claimed == false &&
+        incoming().claimed == true &&
+        incoming().claimedByUid == request.auth.uid &&
+        incoming().claimedAt is timestamp && incoming().claimedAt <= request.time &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['claimed', 'claimedByUid', 'claimedAt', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(emailHash);
+    }
+
+    // --- PROFILES ---
+    match /profiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isStaff());
+      allow list: if isStaff();
+
+      allow create: if isSignedIn() && isValidId(userId) &&
+        request.auth.uid == userId &&
+        incoming().keys().hasAll(['fullName', 'email', 'bondType', 'rankCode', 'sector', 'role', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['fullName', 'warName', 'email', 'bondType', 'rankCode', 'sector', 'role', 'status', 'legacyUserId', 'migratedEmailHash', 'createdAt', 'updatedAt']) &&
+        isValidProfile(incoming()) &&
+        incoming().email == request.auth.token.email &&
+        (
+          (isBootstrapSuperAdmin() && incoming().role == 'SUPERADMIN' && incoming().status == 'APROVADO') ||
+          ('migratedEmailHash' in incoming() &&
+            isMigratedOwner(incoming().migratedEmailHash) &&
+            get(/databases/$(database)/documents/migrated_profiles/$(incoming().migratedEmailHash)).data.claimed == false &&
+            incoming().role == get(/databases/$(database)/documents/migrated_profiles/$(incoming().migratedEmailHash)).data.role &&
+            incoming().status == get(/databases/$(database)/documents/migrated_profiles/$(incoming().migratedEmailHash)).data.status) ||
+          (incoming().role == 'USUARIO' && incoming().status == 'PENDENTE')
+        );
+
+      allow update: if isSignedIn() && isValidId(userId) &&
+        isValidProfile(incoming()) &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'warName', 'bondType', 'rankCode', 'sector', 'role', 'status', 'updatedAt'])) ||
+          (request.auth.uid == userId &&
+            incoming().role == existing().role &&
+            incoming().status == existing().status &&
+            incoming().bondType == existing().bondType &&
+            incoming().rankCode == existing().rankCode &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'warName', 'sector', 'updatedAt']))
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // --- TICKETS & SUBCOLLECTIONS ---
+    match /tickets/{ticketId} {
+      allow get: if isSignedIn() && isValidId(ticketId) && (
+        resource == null ||
+        isStaff() ||
+        resource.data.requesterId == request.auth.uid ||
+        (request.auth.token.email_verified == true && resource.data.requesterEmail == request.auth.token.email)
+      );
+
+      allow list: if isSignedIn() && (
+        isStaff() ||
+        resource.data.requesterId == request.auth.uid ||
+        (request.auth.token.email_verified == true && resource.data.requesterEmail == request.auth.token.email)
+      );
+
+      allow create: if isSignedIn() && isValidId(ticketId) &&
+        incoming().keys().hasAll(['protocol', 'requesterId', 'requesterName', 'requesterRankCode', 'requesterRankLevel', 'sector', 'location', 'title', 'description', 'category', 'priority', 'status', 'queueScore', 'openedAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['protocol', 'requesterId', 'requesterEmail', 'requesterName', 'requesterRankCode', 'requesterRankLevel', 'sector', 'location', 'title', 'description', 'category', 'priority', 'assetId', 'assetLabel', 'assignedTechnicianId', 'assignedTechnicianName', 'status', 'slaDeadline', 'solutionApplied', 'queueScore', 'openedAt', 'closedAt', 'updatedAt']) &&
+        isValidTicket(incoming()) &&
+        incoming().requesterId == request.auth.uid &&
+        incoming().status == 'Aberto';
+
+      allow update: if isSignedIn() && isValidId(ticketId) &&
+        isValidTicket(incoming()) &&
+        incoming().protocol == existing().protocol &&
+        incoming().openedAt == existing().openedAt &&
+        (
+          (isOperationalStaff() &&
+            incoming().requesterId == existing().requesterId &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'priority', 'assignedTechnicianId', 'assignedTechnicianName',
+              'solutionApplied', 'slaDeadline', 'closedAt', 'queueScore', 'updatedAt'
+            ])) ||
+          (request.auth.token.email_verified == true &&
+            existing().requesterEmail == request.auth.token.email &&
+            incoming().requesterId == request.auth.uid &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['requesterId', 'updatedAt']))
+        );
+
+      allow delete: if isAdmin() && isValidId(ticketId);
+
+      match /comments/{commentId} {
+        allow get: if isSignedIn() && isValidId(ticketId) && isValidId(commentId) &&
+          (isStaff() || (!resource.data.internal && (
+            resource.data.requesterId == request.auth.uid ||
+            get(/databases/$(database)/documents/tickets/$(ticketId)).data.requesterId == request.auth.uid)));
+
+        allow list: if isSignedIn() &&
+          (isStaff() || (!resource.data.internal && (
+            resource.data.requesterId == request.auth.uid ||
+            get(/databases/$(database)/documents/tickets/$(ticketId)).data.requesterId == request.auth.uid)));
+
+        allow create: if isSignedIn() && isValidId(ticketId) && isValidId(commentId) &&
+          incoming().keys().hasAll(['ticketId', 'requesterId', 'authorId', 'authorName', 'authorRole', 'content', 'internal', 'createdAt']) &&
+          incoming().keys().hasOnly(['ticketId', 'requesterId', 'authorId', 'authorName', 'authorRole', 'content', 'internal', 'createdAt']) &&
+          isValidTicketComment(incoming(), ticketId) &&
+          incoming().authorId == request.auth.uid &&
+          exists(/databases/$(database)/documents/tickets/$(ticketId)) &&
+          incoming().requesterId == get(/databases/$(database)/documents/tickets/$(ticketId)).data.requesterId &&
+          (
+            isOperationalStaff() ||
+            (incoming().requesterId == request.auth.uid && incoming().internal == false)
+          );
+
+        allow update, delete: if isAdmin() && isValidId(ticketId) && isValidId(commentId);
+      }
+
+      match /history/{entryId} {
+        allow get: if isSignedIn() && isValidId(ticketId) && isValidId(entryId) &&
+          (isStaff() || resource.data.requesterId == request.auth.uid ||
+           get(/databases/$(database)/documents/tickets/$(ticketId)).data.requesterId == request.auth.uid);
+
+        allow list: if isSignedIn() &&
+          (isStaff() || resource.data.requesterId == request.auth.uid ||
+           get(/databases/$(database)/documents/tickets/$(ticketId)).data.requesterId == request.auth.uid);
+
+        allow create: if isSignedIn() && isValidId(ticketId) && isValidId(entryId) &&
+          incoming().keys().hasAll(['ticketId', 'requesterId', 'actorId', 'actorName', 'action', 'createdAt']) &&
+          incoming().keys().hasOnly(['ticketId', 'requesterId', 'actorId', 'actorName', 'action', 'previousValue', 'newValue', 'createdAt']) &&
+          isValidTicketHistory(incoming(), ticketId) &&
+          incoming().actorId == request.auth.uid &&
+          exists(/databases/$(database)/documents/tickets/$(ticketId)) &&
+          incoming().requesterId == get(/databases/$(database)/documents/tickets/$(ticketId)).data.requesterId &&
+          (isOperationalStaff() || incoming().requesterId == request.auth.uid);
+
+        allow update, delete: if false;
+      }
+
+      match /attachments/{attachmentId} {
+        allow get: if isSignedIn() && isValidId(ticketId) && isValidId(attachmentId) &&
+          (isStaff() || resource.data.requesterId == request.auth.uid ||
+           get(/databases/$(database)/documents/tickets/$(ticketId)).data.requesterId == request.auth.uid);
+
+        allow list: if isSignedIn() &&
+          (isStaff() || resource.data.requesterId == request.auth.uid ||
+           get(/databases/$(database)/documents/tickets/$(ticketId)).data.requesterId == request.auth.uid);
+
+        allow create: if isSignedIn() && isValidId(ticketId) && isValidId(attachmentId) &&
+          incoming().keys().hasAll(['ticketId', 'requesterId', 'uploadedBy', 'fileName', 'mimeType', 'sizeBytes', 'createdAt']) &&
+          incoming().keys().hasOnly(['ticketId', 'requesterId', 'uploadedBy', 'fileName', 'storagePath', 'mimeType', 'sizeBytes', 'inlineBase64', 'createdAt']) &&
+          isValidTicketAttachment(incoming(), ticketId) &&
+          incoming().uploadedBy == request.auth.uid &&
+          exists(/databases/$(database)/documents/tickets/$(ticketId)) &&
+          incoming().requesterId == get(/databases/$(database)/documents/tickets/$(ticketId)).data.requesterId &&
+          (isOperationalStaff() || incoming().requesterId == request.auth.uid);
+
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(ticketId) && isValidId(attachmentId);
+      }
+    }
+
+    // --- ASSETS & MAINTENANCE ---
+    match /assets/{assetId} {
+      allow get, list: if isSignedIn();
+      allow create: if isOperationalStaff() && isValidId(assetId) &&
+        incoming().keys().hasAll(['patrimonyCode', 'identification', 'assetType', 'manufacturer', 'model', 'location', 'responsibleName', 'conditionState', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['patrimonyCode', 'identification', 'assetType', 'manufacturer', 'model', 'serialNumber', 'location', 'responsibleName', 'conditionState', 'status', 'warrantyUntil', 'notes', 'createdAt', 'updatedAt']) &&
+        isValidAsset(incoming());
+      allow update: if isOperationalStaff() && isValidId(assetId) &&
+        isValidAsset(incoming()) &&
+        incoming().patrimonyCode == existing().patrimonyCode &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(assetId);
+    }
+
+    match /maintenance_records/{recordId} {
+      allow get, list: if isSignedIn();
+      allow create: if isOperationalStaff() && isValidId(recordId) &&
+        incoming().keys().hasAll(['assetId', 'assetPatrimony', 'maintenanceType', 'description', 'technicianId', 'technicianName', 'status', 'performedAt']) &&
+        incoming().keys().hasOnly(['assetId', 'assetPatrimony', 'maintenanceType', 'description', 'technicianId', 'technicianName', 'status', 'partsUsed', 'observations', 'result', 'performedAt']) &&
+        isValidMaintenance(incoming());
+      allow update: if isOperationalStaff() && isValidId(recordId) && isValidMaintenance(incoming());
+      allow delete: if isAdmin() && isValidId(recordId);
+    }
+
+    // --- CHAT ROOMS & MESSAGES ---
     match /chat_rooms/{roomId} {
       allow get: if isSignedIn() && isValidId(roomId) &&
-        (request.auth.uid in resource.data.memberUids || isAdmin());
+        (resource == null ||
+         request.auth.uid in resource.data.memberUids ||
+         (resource.data.channelType != 'STI_TEAM' && request.auth.token.email_verified == true && resource.data.ownerEmail == request.auth.token.email) ||
+         isStaff());
 
       allow list: if isSignedIn() &&
-        (request.auth.uid in resource.data.memberUids || isAdmin());
+        (request.auth.uid in resource.data.memberUids ||
+         (resource.data.channelType != 'STI_TEAM' && request.auth.token.email_verified == true && resource.data.ownerEmail == request.auth.token.email) ||
+         isStaff());
 
       allow create: if isSignedIn() &&
         isValidId(roomId) &&
-        incoming().keys().hasAll(['ownerUid', 'channelType', 'title', 'status', 'memberUids', 'messageCount', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['ownerUid', 'channelType', 'title', 'subtitle', 'ticketId', 'ticketCode', 'status', 'memberUids', 'lastMessagePreview', 'lastMessageSender', 'messageCount', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasAll(['ownerUid', 'createdByName', 'channelType', 'title', 'status', 'memberUids', 'messageCount', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['ownerUid', 'ownerEmail', 'createdByName', 'channelType', 'title', 'subtitle', 'sector', 'assignedStaffId', 'assignedStaffName', 'ticketId', 'ticketCode', 'status', 'memberUids', 'lastMessagePreview', 'lastMessageSender', 'lastMessageAt', 'messageCount', 'createdAt', 'updatedAt']) &&
         isValidChatRoom(incoming()) &&
         incoming().ownerUid == request.auth.uid &&
         request.auth.uid in incoming().memberUids &&
         incoming().status == 'OPEN' &&
         incoming().messageCount == 0 &&
-        (incoming().channelType != 'STI_TEAM' || isAdmin());
+        (incoming().channelType != 'STI_TEAM' || isStaff());
 
       allow update: if isSignedIn() &&
         isValidId(roomId) &&
         isValidChatRoom(incoming()) &&
-        incoming().ownerUid == existing().ownerUid &&
         incoming().channelType == existing().channelType &&
         incoming().createdAt == existing().createdAt &&
         (
-          // Admin escape hatch (can update metadata, members, or reopen/close)
-          (isAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'status', 'memberUids', 'lastMessagePreview', 'lastMessageSender', 'messageCount', 'updatedAt'])) ||
-          // Action 1: Member updates last message preview & increments messageCount while OPEN
+          (isOperationalStaff() &&
+            incoming().ownerUid == existing().ownerUid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'subtitle', 'status', 'memberUids',
+              'assignedStaffId', 'assignedStaffName',
+              'lastMessagePreview', 'lastMessageSender', 'lastMessageAt',
+              'messageCount', 'updatedAt'
+            ])) ||
           (existing().status == 'OPEN' &&
-            request.auth.uid in existing().memberUids &&
+            incoming().ownerUid == existing().ownerUid &&
+            (request.auth.uid in existing().memberUids || isStaff()) &&
             incoming().status == existing().status &&
             incoming().memberUids == existing().memberUids &&
             incoming().messageCount == existing().messageCount + 1 &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['lastMessagePreview', 'lastMessageSender', 'messageCount', 'updatedAt'])) ||
-          // Action 2: Owner closes an OPEN room (terminal state transition)
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastMessagePreview', 'lastMessageSender', 'lastMessageAt', 'messageCount', 'updatedAt'
+            ])) ||
           (existing().status == 'OPEN' &&
+            incoming().ownerUid == existing().ownerUid &&
             request.auth.uid == existing().ownerUid &&
             incoming().status == 'CLOSED' &&
             incoming().memberUids == existing().memberUids &&
             incoming().messageCount == existing().messageCount &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          (request.auth.token.email_verified == true &&
+            existing().ownerEmail == request.auth.token.email &&
+            incoming().ownerUid == request.auth.uid &&
+            request.auth.uid in incoming().memberUids &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['ownerUid', 'memberUids', 'updatedAt']))
         );
 
-      allow delete: if isSignedIn() && isValidId(roomId) && isAdmin();
+      allow delete: if isAdmin() && isValidId(roomId);
 
-      // --- CHAT MESSAGES SUBCOLLECTION ---
       match /messages/{messageId} {
         allow get: if isSignedIn() && isValidId(roomId) && isValidId(messageId) &&
-          (request.auth.uid in resource.data.memberUids || isAdmin()) &&
-          (!resource.data.internalNote || isAdmin());
+          (request.auth.uid in resource.data.memberUids || isStaff()) &&
+          (!resource.data.internalNote || isStaff());
 
         allow list: if isSignedIn() &&
-          (request.auth.uid in resource.data.memberUids || isAdmin());
+          (request.auth.uid in resource.data.memberUids || isStaff());
 
         allow create: if isSignedIn() &&
           isValidId(roomId) &&
           isValidId(messageId) &&
-          incoming().keys().hasAll(['roomId', 'senderUid', 'senderName', 'body', 'internalNote', 'memberUids', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['roomId', 'senderUid', 'senderName', 'senderRoleLabel', 'body', 'internalNote', 'memberUids', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasAll(['roomId', 'senderUid', 'senderName', 'senderRole', 'body', 'internalNote', 'memberUids', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['roomId', 'senderUid', 'senderName', 'senderRole', 'body', 'internalNote', 'memberUids', 'createdAt', 'updatedAt']) &&
           isValidChatMessage(incoming(), roomId) &&
           incoming().senderUid == request.auth.uid &&
           request.auth.uid in incoming().memberUids &&
-          (!incoming().internalNote || (isAdmin() && incoming().memberUids.size() == 1 && incoming().memberUids[0] == request.auth.uid)) &&
+          (!incoming().internalNote || (isOperationalStaff() && incoming().memberUids.size() == 1)) &&
           exists(/databases/$(database)/documents/chat_rooms/$(roomId)) &&
           (
-            isAdmin() ||
+            isOperationalStaff() ||
             (
               get(/databases/$(database)/documents/chat_rooms/$(roomId)).data.status == 'OPEN' &&
               request.auth.uid in get(/databases/$(database)/documents/chat_rooms/$(roomId)).data.memberUids &&
@@ -203,6 +598,124 @@ service cloud.firestore {
         allow delete: if isSignedIn() && isValidId(roomId) && isValidId(messageId) &&
           (request.auth.uid == existing().senderUid || isAdmin());
       }
+    }
+
+    // --- NOTIFICATIONS ---
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) && (
+        resource == null ||
+        resource.data.userId == request.auth.uid ||
+        (request.auth.token.email_verified == true && resource.data.userEmail == request.auth.token.email) ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        (request.auth.token.email_verified == true && resource.data.userEmail == request.auth.token.email) ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(notificationId) &&
+        incoming().keys().hasAll(['userId', 'title', 'message', 'eventType', 'read', 'createdAt']) &&
+        incoming().keys().hasOnly(['userId', 'userEmail', 'title', 'message', 'eventType', 'referenceId', 'read', 'createdAt', 'updatedAt']) &&
+        isValidNotification(incoming()) &&
+        incoming().read == false &&
+        (isOperationalStaff() || isAdmin() || incoming().userId == request.auth.uid);
+      allow update: if isSignedIn() && isValidId(notificationId) &&
+        isValidNotification(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (resource.data.userId == request.auth.uid &&
+            incoming().userId == existing().userId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt'])) ||
+          (request.auth.token.email_verified == true &&
+            existing().userEmail == request.auth.token.email &&
+            incoming().userId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['userId', 'updatedAt'])) ||
+          isAdmin()
+        );
+      allow delete: if isSignedIn() && isValidId(notificationId) &&
+        (resource.data.userId == request.auth.uid || isAdmin());
+    }
+
+    // --- USER DEVICES & FCM TOKENS ---
+    match /user_devices/{deviceId} {
+      allow get: if isSignedIn() && isValidId(deviceId) &&
+        (resource == null || resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidId(deviceId) &&
+        incoming().keys().hasAll(['userId', 'installationUuid', 'manufacturer', 'model', 'androidVersion', 'apiLevel', 'appVersion', 'revoked', 'firstRegisteredAt', 'lastSeenAt']) &&
+        incoming().keys().hasOnly(['userId', 'installationUuid', 'manufacturer', 'model', 'androidVersion', 'apiLevel', 'appVersion', 'fcmToken', 'revoked', 'firstRegisteredAt', 'lastSeenAt']) &&
+        isValidUserDevice(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().revoked == false;
+      allow update: if isSignedIn() && isValidId(deviceId) &&
+        isValidUserDevice(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().installationUuid == existing().installationUuid &&
+        incoming().firstRegisteredAt == existing().firstRegisteredAt &&
+        (
+          (isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['revoked', 'fcmToken', 'lastSeenAt'])) ||
+          (request.auth.uid == existing().userId &&
+            (!existing().revoked || incoming().revoked == true) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['manufacturer', 'model', 'androidVersion', 'apiLevel', 'appVersion', 'fcmToken', 'revoked', 'lastSeenAt']))
+        );
+      allow delete: if isSignedIn() && isValidId(deviceId) &&
+        (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // --- AUDIT LOGS ---
+    match /audit_logs/{logId} {
+      allow get, list: if isStaff();
+      allow create: if (isOperationalStaff() || isAdmin()) && isValidId(logId) &&
+        incoming().keys().hasAll(['actorId', 'actorEmail', 'action', 'entityType', 'details', 'createdAt']) &&
+        incoming().keys().hasOnly(['actorId', 'actorEmail', 'action', 'entityType', 'entityId', 'details', 'createdAt']) &&
+        isValidAuditLog(incoming()) &&
+        incoming().actorId == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // --- CATALOGS & RELEASES ---
+    match /sectors/{sectorId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(sectorId) &&
+        incoming().keys().hasAll(['name', 'active']) &&
+        incoming().keys().hasOnly(['name', 'active']) &&
+        incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 80 &&
+        incoming().active is bool;
+      allow delete: if isAdmin() && isValidId(sectorId);
+    }
+
+    match /military_ranks/{rankCode} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() &&
+        rankCode is string && rankCode.size() >= 1 && rankCode.size() <= 30 &&
+        incoming().keys().hasAll(['code', 'label', 'shortTitle', 'category', 'rankLevel', 'commandPriority', 'active']) &&
+        incoming().keys().hasOnly(['code', 'label', 'shortTitle', 'category', 'rankLevel', 'commandPriority', 'active']) &&
+        incoming().code is string && incoming().code.size() >= 1 && incoming().code.size() <= 30 &&
+        incoming().label is string && incoming().label.size() >= 2 && incoming().label.size() <= 80 &&
+        incoming().shortTitle is string && incoming().shortTitle.size() >= 1 && incoming().shortTitle.size() <= 30 &&
+        incoming().category is string && incoming().category.size() >= 2 && incoming().category.size() <= 40 &&
+        incoming().rankLevel is int && incoming().rankLevel >= 0 && incoming().rankLevel <= 500 &&
+        incoming().commandPriority is bool &&
+        incoming().active is bool;
+      allow delete: if isAdmin();
+    }
+
+    match /app_releases/{releaseId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(releaseId) &&
+        incoming().keys().hasAll(['versionCode', 'versionName', 'downloadUrl', 'mandatory', 'publishedAt']) &&
+        incoming().keys().hasOnly(['versionCode', 'versionName', 'downloadUrl', 'releaseNotes', 'mandatory', 'sha256Checksum', 'publishedAt']) &&
+        incoming().versionCode is int && incoming().versionCode > 0 &&
+        incoming().versionName is string && incoming().versionName.size() >= 1 && incoming().versionName.size() <= 30 &&
+        incoming().downloadUrl is string && incoming().downloadUrl.size() >= 12 && incoming().downloadUrl.size() <= 500 &&
+        incoming().downloadUrl.matches('^https://.*') &&
+        (!('releaseNotes' in incoming()) || (incoming().releaseNotes is string && incoming().releaseNotes.size() <= 1000)) &&
+        incoming().mandatory is bool &&
+        (!('sha256Checksum' in incoming()) || (incoming().sha256Checksum is string && incoming().sha256Checksum.size() <= 128)) &&
+        incoming().publishedAt is timestamp && incoming().publishedAt <= request.time;
+      allow delete: if isAdmin() && isValidId(releaseId);
     }
   }
 }

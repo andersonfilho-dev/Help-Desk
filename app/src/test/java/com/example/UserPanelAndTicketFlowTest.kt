@@ -1,7 +1,8 @@
 package com.example
 
-import com.example.data.remote.CreateTicketDto
-import com.example.data.remote.SupabaseErrorParser
+import com.example.core.firebase.FirestoreErrorHandler
+import com.example.core.firebase.OperationType
+import com.example.data.remote.FirestoreTime
 import com.example.domain.model.AccountStatus
 import com.example.domain.model.Asset
 import com.example.domain.model.AssetCondition
@@ -19,13 +20,12 @@ import com.example.domain.model.UserRole
 import com.example.domain.policy.RbacPolicy
 import com.example.presentation.dashboard.UserDashboardCalculator
 import com.example.presentation.equipment.MyEquipmentFilter
-import com.example.presentation.profile.PasswordChangeValidator
 import com.example.presentation.tickets.TicketFilterBucket
 import com.example.presentation.tickets.TicketTimelineBuilder
 import com.example.presentation.tickets.TicketWizardValidator
 import com.example.presentation.tickets.TimelineStepState
-import com.squareup.moshi.Moshi
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import com.google.firebase.FirebaseNetworkException
+import com.google.firebase.firestore.FirebaseFirestoreException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -125,15 +125,16 @@ class UserPanelAndTicketFlowTest {
     @Test
     fun wizardValidatesAll8CategoriesDescriptionMandatoryLocationAndAttachments() {
         assertEquals(8, TicketCategory.entries.size)
-        assertTrue(TicketCategory.entries.map { it.label }.containsAll(
-            listOf("Hardware", "Software", "Rede", "Impressoras", "Sistemas", "Acesso e contas", "Telefonia", "Outros")
-        ))
+        assertTrue(
+            TicketCategory.entries.map { it.label }.containsAll(
+                listOf("Hardware", "Software", "Rede", "Impressoras", "Sistemas", "Acesso e contas", "Telefonia", "Outros")
+            )
+        )
 
         assertNotNull(TicketWizardValidator.validateDescription("abc", "Descrição válida completa"))
         assertNotNull(TicketWizardValidator.validateDescription("Título válido", "curta"))
         assertNull(TicketWizardValidator.validateDescription("Impressora travada", "A impressora não responde na fila da rede"))
 
-        // Mandatory location validation (never invents default, never allows empty)
         assertNotNull(TicketWizardValidator.validateLocation("", "Sala 01", false, ""))
         assertNotNull(TicketWizardValidator.validateLocation("STI", "", false, ""))
         assertNotNull(TicketWizardValidator.validateLocation("STI", "", true, "ab"))
@@ -147,34 +148,11 @@ class UserPanelAndTicketFlowTest {
             TicketWizardValidator.buildLocationValue("STI", "", true, "Depósito B — Guichê 2")
         )
 
-        // Attachments validation
         assertNull(TicketWizardValidator.validateAttachment("image/jpeg", 512_000L, 0))
-        assertNull(TicketWizardValidator.validateAttachment("application/pdf", 2_000_000L, 1))
+        assertNull(TicketWizardValidator.validateAttachment("application/pdf", 500_000L, 1))
         assertNotNull(TicketWizardValidator.validateAttachment("application/x-msdownload", 1000L, 0))
         assertNotNull(TicketWizardValidator.validateAttachment("image/png", 11L * 1024L * 1024L, 0))
         assertNotNull(TicketWizardValidator.validateAttachment("image/png", 1024L, TicketWizardValidator.MAX_ATTACHMENTS_COUNT))
-    }
-
-    @Test
-    fun createTicketDtoSerializesNonNullLocationAndProtocol() {
-        val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
-        val dto = CreateTicketDto(
-            protocol = "STI-2026-4321",
-            requesterId = "user-1",
-            requesterName = "3º Sgt Azevedo",
-            requesterRankCode = "3º SGT",
-            requesterRankLevel = 50,
-            sector = "STI",
-            location = "STI — Sala 04",
-            title = "Sem acesso ao sistema",
-            description = "Ao autenticar no sistema interno apresenta erro de sessão.",
-            category = TicketCategory.SISTEMAS.apiValue,
-            priority = TicketPriority.ALTA.apiValue
-        )
-        val json = moshi.adapter(CreateTicketDto::class.java).toJson(dto)
-        assertTrue(json.contains("\"protocol\":\"STI-2026-4321\""))
-        assertTrue(json.contains("\"location\":\"STI — Sala 04\""))
-        assertFalse(json.contains("\"location\":null"))
     }
 
     @Test
@@ -271,31 +249,27 @@ class UserPanelAndTicketFlowTest {
     }
 
     @Test
-    fun supabaseErrorParserTranslatesPostgresConstraintErrorsWithoutRawInternals() {
-        val locationNotNull = SupabaseErrorParser.parse(
-            400,
-            """{"code":"23502","message":"null value in column \"location\" of relation \"tickets\" violates not-null constraint"}"""
+    fun firestoreErrorHandlerTranslatesErrorsCleanlyAndHashesEmailsDeterministically() {
+        val denied = FirebaseFirestoreException(
+            "Missing or insufficient permissions",
+            FirebaseFirestoreException.Code.PERMISSION_DENIED
         )
-        assertTrue(locationNotNull.contains("localização", ignoreCase = true))
-        assertFalse(locationNotNull.contains("violates not-null constraint"))
+        val deniedMsg = FirestoreErrorHandler.toUserMessage(denied, OperationType.CREATE)
+        assertTrue(deniedMsg.contains("permissão", ignoreCase = true))
+        assertFalse(deniedMsg.contains("Missing or insufficient permissions"))
 
-        val checkConstraint = SupabaseErrorParser.parse(
-            400,
-            """{"code":"23514","message":"new row for relation \"tickets\" violates check constraint \"tickets_status_check\""}"""
+        val unauth = FirebaseFirestoreException(
+            "Unauthenticated",
+            FirebaseFirestoreException.Code.UNAUTHENTICATED
         )
-        assertFalse(checkConstraint.contains("tickets_status_check"))
+        assertTrue(FirestoreErrorHandler.toUserMessage(unauth).contains("Google", ignoreCase = true))
 
-        val fkConstraint = SupabaseErrorParser.parse(
-            409,
-            """{"code":"23503","message":"insert or update on table \"tickets\" violates foreign key constraint \"tickets_asset_id_fkey\""}"""
-        )
-        assertFalse(fkConstraint.contains("tickets_asset_id_fkey"))
-    }
+        val net = FirebaseNetworkException("offline")
+        assertTrue(FirestoreErrorHandler.toUserMessage(net).contains("conexão", ignoreCase = true))
 
-    @Test
-    fun passwordChangeValidatorEnforcesLengthAndConfirmationMatch() {
-        assertNotNull(PasswordChangeValidator.validate("1234567", "1234567"))
-        assertNotNull(PasswordChangeValidator.validate("SenhaForte1!", "OutraSenha1!"))
-        assertNull(PasswordChangeValidator.validate("SenhaForte1!", "SenhaForte1!"))
+        val hash1 = FirestoreTime.emailSha256Hex("  AnderBloxBR@Gmail.com ")
+        val hash2 = FirestoreTime.emailSha256Hex("anderbloxbr@gmail.com")
+        assertEquals(64, hash1.length)
+        assertEquals(hash1, hash2)
     }
 }

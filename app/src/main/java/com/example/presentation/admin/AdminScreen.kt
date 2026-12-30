@@ -93,6 +93,7 @@ fun AdminScreen(
         downloadUrl: String,
         releaseNotes: String,
         isMandatory: Boolean,
+        sha256Checksum: String?,
         onSuccess: () -> Unit
     ) -> Unit,
     onBack: () -> Unit

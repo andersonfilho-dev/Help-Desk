@@ -29,13 +29,10 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -66,17 +63,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.designsystem.FirebaseAuthInfoCard
 import com.example.core.designsystem.InlineErrorBanner
 import com.example.core.designsystem.SectionHeader
 import com.example.core.designsystem.StatusPill
-import com.example.core.designsystem.SupabaseNotConfiguredCard
-import com.example.core.network.SupabaseConfig
 import com.example.domain.model.DeviceMetadata
 import com.example.domain.model.EmploymentBond
 import com.example.domain.model.MilitaryRank
@@ -97,21 +90,20 @@ private enum class RegistrationStage {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun RegistrationScreen(
+    verifiedEmail: String,
+    suggestedName: String,
     deviceMetadata: DeviceMetadata?,
     sectors: List<SectorOption>,
     rankCatalog: List<RankCatalogItem>,
     isLoading: Boolean,
     errorMessage: String?,
-    onSubmitRegistration: (
+    onSubmitOnboarding: (
         bond: EmploymentBond,
         rank: MilitaryRank,
         warName: String,
         fullName: String,
-        email: String,
-        password: String,
         sector: String,
-        termsAccepted: Boolean,
-        onSubmittedWithoutSession: () -> Unit
+        onSubmittedPending: () -> Unit
     ) -> Unit,
     onClearMessages: () -> Unit,
     onBack: () -> Unit
@@ -120,13 +112,8 @@ fun RegistrationScreen(
     var selectedBond by remember { mutableStateOf(EmploymentBond.MILITAR) }
     var selectedRank by remember { mutableStateOf<MilitaryRank?>(null) }
     var warName by remember { mutableStateOf("") }
-    var fullName by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
+    var fullName by remember(suggestedName) { mutableStateOf(suggestedName) }
     var selectedSector by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var confirmPassword by remember { mutableStateOf("") }
-    var showPassword by remember { mutableStateOf(false) }
-    var showConfirmPassword by remember { mutableStateOf(false) }
     var termsAccepted by remember { mutableStateOf(false) }
 
     var showRankSheet by remember { mutableStateOf(false) }
@@ -139,16 +126,13 @@ fun RegistrationScreen(
         MilitaryRank.defaultForBond(selectedBond)
     }
 
-    val emailValid = RegistrationValidators.isValidEmail(email)
-    val passwordStrength = RegistrationValidators.evaluatePasswordStrength(password)
-    val passwordsMatch = password.length >= 8 && password == confirmPassword
+    val cleanEmail = verifiedEmail.trim().lowercase()
     val militaryIdentityValid = !selectedBond.requiresMilitaryRank ||
         (selectedRank != null && warName.trim().length >= 2)
     val formValid = militaryIdentityValid &&
         fullName.trim().length >= 3 &&
-        emailValid &&
+        cleanEmail.isNotBlank() &&
         selectedSector.isNotBlank() &&
-        passwordsMatch &&
         termsAccepted
 
     val primaryIdentityPreview = remember(selectedBond, selectedRank, warName, fullName) {
@@ -176,7 +160,7 @@ fun RegistrationScreen(
         RegistrationSuccessView(
             displayName = primaryIdentityPreview.ifBlank { fullName.trim() },
             fullName = fullName.trim(),
-            email = email.trim().lowercase(),
+            email = cleanEmail,
             sector = selectedSector,
             bondLabel = selectedBond.label,
             onReturnToLogin = onBack
@@ -190,7 +174,7 @@ fun RegistrationScreen(
                 title = {
                     Column {
                         Text(
-                            text = if (stage == RegistrationStage.REVIEW) "Revisar cadastro" else "Criar minha conta",
+                            text = if (stage == RegistrationStage.REVIEW) "Revisar cadastro" else "Completar cadastro",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
@@ -227,9 +211,7 @@ fun RegistrationScreen(
                     .fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                if (!SupabaseConfig.isConfigured) {
-                    SupabaseNotConfiguredCard()
-                }
+                FirebaseAuthInfoCard()
 
                 if (!errorMessage.isNullOrBlank()) {
                     InlineErrorBanner(message = errorMessage)
@@ -242,7 +224,7 @@ fun RegistrationScreen(
                         warName = warName.trim(),
                         displayName = primaryIdentityPreview.ifBlank { fullName.trim() },
                         fullName = fullName.trim(),
-                        email = email.trim().lowercase(),
+                        email = cleanEmail,
                         sector = selectedSector,
                         deviceMetadata = deviceMetadata,
                         isLoading = isLoading,
@@ -251,15 +233,12 @@ fun RegistrationScreen(
                             stage = RegistrationStage.FORM
                         },
                         onConfirm = {
-                            onSubmitRegistration(
+                            onSubmitOnboarding(
                                 selectedBond,
                                 effectiveRank,
                                 warName.trim(),
                                 fullName.trim(),
-                                email.trim().lowercase(),
-                                password,
-                                selectedSector,
-                                termsAccepted
+                                selectedSector
                             ) {
                                 stage = RegistrationStage.SUBMITTED_SUCCESS
                             }
@@ -528,21 +507,15 @@ fun RegistrationScreen(
                         )
 
                         OutlinedTextField(
-                            value = email,
-                            onValueChange = {
-                                email = it
-                                onClearMessages()
-                            },
-                            label = { Text("E-mail *") },
-                            placeholder = { Text("seuemail@exemplo.com") },
+                            value = cleanEmail,
+                            onValueChange = {},
+                            enabled = false,
+                            readOnly = true,
+                            label = { Text("E-mail Google verificado") },
                             leadingIcon = { Icon(Icons.Filled.Email, contentDescription = null) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                             singleLine = true,
-                            isError = email.isNotEmpty() && !emailValid,
                             supportingText = {
-                                if (email.isNotEmpty() && !emailValid) {
-                                    Text("Informe um e-mail válido (ex.: nome@exemplo.com).")
-                                }
+                                Text("Autenticado com segurança via Google Sign-In.")
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -599,67 +572,6 @@ fun RegistrationScreen(
                                 )
                             }
                         }
-                    }
-
-                    // BLOCO 4 — SEGURANÇA DA CONTA
-                    SectionCard(title = "Segurança da conta") {
-                        OutlinedTextField(
-                            value = password,
-                            onValueChange = {
-                                password = it
-                                onClearMessages()
-                            },
-                            label = { Text("Senha *") },
-                            placeholder = { Text("••••••••••••") },
-                            leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
-                            trailingIcon = {
-                                IconButton(onClick = { showPassword = !showPassword }) {
-                                    Icon(
-                                        imageVector = if (showPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                        contentDescription = if (showPassword) "Ocultar senha" else "Mostrar senha"
-                                    )
-                                }
-                            },
-                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("register_password_input")
-                        )
-
-                        PasswordStrengthIndicator(strength = passwordStrength)
-
-                        OutlinedTextField(
-                            value = confirmPassword,
-                            onValueChange = {
-                                confirmPassword = it
-                                onClearMessages()
-                            },
-                            label = { Text("Confirmar senha *") },
-                            placeholder = { Text("••••••••••••") },
-                            leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
-                            trailingIcon = {
-                                IconButton(onClick = { showConfirmPassword = !showConfirmPassword }) {
-                                    Icon(
-                                        imageVector = if (showConfirmPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                        contentDescription = if (showConfirmPassword) "Ocultar confirmação" else "Mostrar confirmação"
-                                    )
-                                }
-                            },
-                            visualTransformation = if (showConfirmPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                            isError = confirmPassword.isNotEmpty() && !passwordsMatch,
-                            supportingText = {
-                                if (confirmPassword.isNotEmpty() && password != confirmPassword) {
-                                    Text("As senhas não conferem.")
-                                } else if (password.isNotEmpty() && password.length < 8) {
-                                    Text("Use pelo menos 8 caracteres.")
-                                }
-                            },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("register_confirm_password_input")
-                        )
                     }
 
                     // BLOCO 5 — IDENTIFICAÇÃO DO DISPOSITIVO E CONSENTIMENTO
@@ -730,7 +642,7 @@ fun RegistrationScreen(
                         shape = RoundedCornerShape(16.dp)
                     ) {
                         Text(
-                            text = "CRIAR CONTA",
+                            text = "REVISAR CADASTRO",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
@@ -895,7 +807,7 @@ private fun RegistrationReviewSection(
         }
         Button(
             onClick = onConfirm,
-            enabled = !isLoading && SupabaseConfig.isConfigured,
+            enabled = !isLoading,
             modifier = Modifier
                 .weight(1.4f)
                 .height(52.dp)

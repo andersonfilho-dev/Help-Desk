@@ -491,14 +491,14 @@ fun InlineInfoBanner(
 }
 
 @Composable
-fun SupabaseNotConfiguredCard(modifier: Modifier = Modifier) {
+fun FirebaseAuthInfoCard(modifier: Modifier = Modifier) {
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = BrassGold.copy(alpha = 0.12f)
+            containerColor = TechnicalCyan.copy(alpha = 0.09f)
         ),
-        border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.50f)),
-        shape = RoundedCornerShape(18.dp)
+        border = BorderStroke(1.dp, TechnicalCyan.copy(alpha = 0.35f)),
+        shape = RoundedCornerShape(16.dp)
     ) {
         Row(
             modifier = Modifier.padding(14.dp),
@@ -507,19 +507,19 @@ fun SupabaseNotConfiguredCard(modifier: Modifier = Modifier) {
         ) {
             IconBadge(
                 icon = Icons.Filled.Shield,
-                tint = BrassGold,
-                containerSize = 38.dp,
-                iconSize = 20.dp
+                tint = TechnicalCyan,
+                containerSize = 36.dp,
+                iconSize = 18.dp
             )
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
-                    text = stringResource(R.string.supabase_not_configured_title),
+                    text = stringResource(R.string.firebase_auth_info_title),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = stringResource(R.string.supabase_not_configured_body),
+                    text = stringResource(R.string.firebase_auth_info_body),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -1,27 +1,23 @@
 package com.example.core.notifications
 
 import android.util.Log
-import com.example.core.network.SupabaseConfig
 import com.example.core.security.DeviceIdentifierProvider
 import com.example.core.security.SecureSessionStore
-import com.example.data.remote.DeviceTokenUpsertDto
-import com.example.data.remote.SupabaseClientFactory
+import com.example.data.repository.AppResult
+import com.example.data.repository.HelpDeskRepository
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
 
 /**
  * Serviço oficial Firebase Cloud Messaging (FCM) do HELP DESK — 4º DSup.
  * - Recebe e exibe notificações push em primeiro plano (e data-only em segundo plano).
- * - Persiste e sincroniza renovações de token FCM em public.device_tokens no Supabase.
- * - Nunca contém credenciais administrativas do Firebase.
+ * - Persiste e sincroniza renovações de token FCM na coleção user_devices no Firestore.
  */
 class HelpDeskFirebaseMessagingService : FirebaseMessagingService() {
 
@@ -37,18 +33,13 @@ class HelpDeskFirebaseMessagingService : FirebaseMessagingService() {
                 val sessionStore = SecureSessionStore(applicationContext)
                 sessionStore.saveFcmToken(cleanToken)
 
-                if (!SupabaseConfig.isConfigured) return@runCatching
-                val okHttp = SupabaseClientFactory.createOkHttpClient()
-                val api = SupabaseClientFactory.createApiService(okHttp)
-                val deviceProvider = DeviceIdentifierProvider(sessionStore)
-                val repository = com.example.data.repository.HelpDeskRepository(api, sessionStore, deviceProvider)
-
-                val aliveRes = repository.keepSessionAlive()
-                val session = (aliveRes as? com.example.data.repository.AppResult.Success)?.data
+                val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
                     ?: return@runCatching
+                val deviceProvider = DeviceIdentifierProvider(sessionStore)
+                val repository = HelpDeskRepository(applicationContext, sessionStore, deviceProvider)
 
-                val syncRes = repository.registerFcmDeviceToken(session, cleanToken)
-                if (syncRes is com.example.data.repository.AppResult.Error) {
+                val syncRes = repository.registerFcmDeviceToken(uid, cleanToken)
+                if (syncRes is AppResult.Error) {
                     Log.w(TAG, "Falha ao sincronizar novo token FCM: ${syncRes.message}")
                 }
             }.onFailure { err ->

@@ -55,6 +55,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -159,7 +160,11 @@ private val staffDestinations = listOf(
 @Composable
 fun HelpDeskApp(viewModel: HelpDeskViewModel = viewModel()) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    var showRegister by remember { mutableStateOf(false) }
+    val appContext = LocalContext.current
+
+    LaunchedEffect(Unit) {
+        viewModel.attemptSilentGoogleBootstrap(appContext)
+    }
 
     val forceMandatoryUpdate = uiState.hasAvailableUpdate && uiState.latestRelease?.isMandatory == true
 
@@ -226,54 +231,35 @@ fun HelpDeskApp(viewModel: HelpDeskViewModel = viewModel()) {
             }
 
             AuthGateState.Unauthenticated -> {
-                if (showRegister) {
-                    RegistrationScreen(
-                        deviceMetadata = uiState.deviceMetadata,
-                        sectors = uiState.sectors,
-                        rankCatalog = uiState.rankCatalog,
-                        isLoading = uiState.isLoading,
-                        errorMessage = uiState.errorMessage,
-                        onSubmitRegistration = { bond, rank, warName, fullName, email, pass, sector, termsAccepted, onSubmittedWithoutSession ->
-                            viewModel.signUp(
-                                bond = bond,
-                                rank = rank,
-                                warName = warName,
-                                fullName = fullName,
-                                email = email,
-                                password = pass,
-                                sector = sector,
-                                termsAccepted = termsAccepted,
-                                onCompletedWithoutSession = onSubmittedWithoutSession
-                            )
-                        },
-                        onClearMessages = viewModel::clearMessages,
-                        onBack = {
-                            viewModel.clearMessages()
-                            showRegister = false
-                        }
-                    )
-                } else {
-                    LoginScreen(
-                        isLoading = uiState.isLoading,
-                        isOnline = uiState.isOnline,
-                        rememberUser = uiState.rememberUser,
-                        rememberedEmail = uiState.rememberedEmail,
-                        errorMessage = uiState.errorMessage,
-                        infoMessage = uiState.infoMessage,
-                        onRememberUserChange = { enabled ->
-                            viewModel.setRememberUser(enabled, showFeedback = false)
-                        },
-                        onSignIn = { email, password, remember ->
-                            viewModel.signIn(email, password, remember)
-                        },
-                        onRecoverPassword = viewModel::recoverPassword,
-                        onNavigateToRegister = {
-                            viewModel.clearMessages()
-                            showRegister = true
-                        },
-                        onClearMessages = viewModel::clearMessages
-                    )
-                }
+                LoginScreen(
+                    isLoading = uiState.isLoading,
+                    isOnline = uiState.isOnline,
+                    rememberUser = uiState.rememberUser,
+                    errorMessage = uiState.errorMessage,
+                    infoMessage = uiState.infoMessage,
+                    onRememberUserChange = { enabled ->
+                        viewModel.setRememberUser(enabled, showFeedback = false)
+                    },
+                    onGoogleSignIn = { remember ->
+                        viewModel.signInWithGoogle(appContext, remember)
+                    },
+                    onClearMessages = viewModel::clearMessages
+                )
+            }
+
+            is AuthGateState.NeedsOnboarding -> {
+                RegistrationScreen(
+                    verifiedEmail = gate.email,
+                    suggestedName = gate.suggestedName,
+                    deviceMetadata = uiState.deviceMetadata,
+                    sectors = uiState.sectors,
+                    rankCatalog = uiState.rankCatalog,
+                    isLoading = uiState.isLoading,
+                    errorMessage = uiState.errorMessage,
+                    onSubmitOnboarding = viewModel::completeOnboarding,
+                    onClearMessages = viewModel::clearMessages,
+                    onBack = viewModel::signOut
+                )
             }
 
             is AuthGateState.RestrictedAccount -> {
@@ -288,7 +274,9 @@ fun HelpDeskApp(viewModel: HelpDeskViewModel = viewModel()) {
             }
 
             is AuthGateState.Authenticated -> {
-                AuthenticatedShell(viewModel = viewModel, uiState = uiState)
+                key(gate.profile.id) {
+                    AuthenticatedShell(viewModel = viewModel, uiState = uiState)
+                }
             }
         }
     }
@@ -680,7 +668,6 @@ private fun AuthenticatedShell(
                             onEnterUpdateMode = viewModel::enterUpdateMode,
                             onCheckAppUpdate = { viewModel.checkForAppUpdate(userInitiated = true) },
                             onUpdateProfile = viewModel::updateOwnProfile,
-                            onChangePassword = viewModel::changePassword,
                             onRevokeDevice = viewModel::revokeOwnDevice,
                             onLogout = viewModel::signOut
                         )

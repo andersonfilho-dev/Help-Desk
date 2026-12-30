@@ -13,12 +13,12 @@
     <string name="action_save">Salvar</string>
     <string name="action_confirm">Confirmar</string>
     <string name="action_logout">Sair</string>
-    <string name="status_online">Conectado ao Supabase</string>
+    <string name="status_online">Conectado ao Firebase</string>
     <string name="status_network_ready">Rede disponível • HTTPS</string>
     <string name="status_offline">Sem conexão com a rede</string>
-    <string name="status_realtime_active">Realtime ativo</string>
-    <string name="supabase_not_configured_title">Integração Supabase pendente</string>
-    <string name="supabase_not_configured_body">Configure SUPABASE_URL e SUPABASE_ANON_KEY no painel Secrets do AI Studio para ativar autenticação, chamados, inventário e auditoria em tempo real.</string>
+    <string name="status_realtime_active">Firestore em tempo real</string>
+    <string name="firebase_auth_info_title">Autenticação Google Corporativa</string>
+    <string name="firebase_auth_info_body">Acesso protegido via Google Sign-In e Firebase Security Rules para o 4º DSup.</string>
     <string name="cd_app_logo">Emblema institucional do Help Desk 4º DSup</string>
     <string name="cd_hero_banner">Banner institucional da Seção de Tecnologia da Informação</string>
     <string name="cd_empty_state">Ilustração de lista vazia</string>

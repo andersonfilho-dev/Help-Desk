@@ -7,7 +7,7 @@ import com.example.domain.model.UserProfile
 import com.example.domain.model.UserRole
 
 /**
- * Matriz de autorização no cliente (UX apenas — a segurança real é garantida no servidor via RLS e Edge Functions).
+ * Matriz de autorização no cliente (UX apenas — a segurança real é garantida pelas Firebase Firestore Security Rules).
  */
 object RbacPolicy {
 
@@ -32,6 +32,9 @@ object RbacPolicy {
             UserRole.ADMINISTRADOR,
             UserRole.TECNICO
         )
+
+    fun canViewAllTickets(profile: UserProfile?): Boolean =
+        canViewReports(profile)
 
     fun canCreateTicket(profile: UserProfile?): Boolean =
         isOperational(profile) && profile!!.role != UserRole.CONSULTA

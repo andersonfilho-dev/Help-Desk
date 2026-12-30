@@ -48,13 +48,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.designsystem.StatusPill
 import com.example.domain.model.MilitaryRank
-import com.example.domain.model.PasswordStrength
 import com.example.domain.model.RankCatalogItem
 import com.example.domain.model.SectorOption
 import com.example.ui.theme.BrassGold
-import com.example.ui.theme.StatusCritical
 import com.example.ui.theme.StatusResolved
-import com.example.ui.theme.StatusWaiting
 import com.example.ui.theme.TechnicalCyan
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -378,54 +375,6 @@ fun SectorPickerBottomSheet(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-fun PasswordStrengthIndicator(strength: PasswordStrength) {
-    if (strength == PasswordStrength.EMPTY) return
-    val activeColor = when (strength) {
-        PasswordStrength.WEAK -> StatusCritical
-        PasswordStrength.FAIR -> StatusWaiting
-        PasswordStrength.GOOD -> TechnicalCyan
-        PasswordStrength.STRONG -> StatusResolved
-        PasswordStrength.EMPTY -> MaterialTheme.colorScheme.outline
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            for (segment in 1..4) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(
-                            if (segment <= strength.score) activeColor
-                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                        )
-                )
-            }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Força da senha: ${strength.label}",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = activeColor
-            )
-            Text(
-                text = "Use 8+ caracteres, maiúsculas, números e símbolos",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }

@@ -1,38 +1,21 @@
 package com.example.data.repository
 
-import com.example.core.network.SupabaseConfig
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import com.example.R
+import com.example.core.firebase.FirestoreErrorHandler
+import com.example.core.firebase.OperationType
 import com.example.core.security.DeviceIdentifierProvider
 import com.example.core.security.SecureSessionStore
-import com.example.data.remote.AdminManageSectorRpcRequest
-import com.example.data.remote.AdminManageUserRpcRequest
-import com.example.data.remote.AdminPublishAppReleaseRpcRequest
-import com.example.data.remote.AdminToggleRankRpcRequest
-import com.example.data.remote.AdminUpdateUserRankRpcRequest
-import com.example.data.remote.AdminUserActionRequest
-import com.example.data.remote.CreateAssetDto
-import com.example.data.remote.CreateChatMessageDto
-import com.example.data.remote.CreateChatRoomDto
-import com.example.data.remote.CreateMaintenanceDto
-import com.example.data.remote.CreateProfileFallbackDto
-import com.example.data.remote.CreateTicketAttachmentDto
-import com.example.data.remote.CreateTicketCommentDto
-import com.example.data.remote.CreateTicketDto
-import com.example.data.remote.CreateTicketHistoryDto
-import com.example.data.remote.DeviceTokenUpsertDto
-import com.example.data.remote.MarkNotificationOpenedRpcRequest
-import com.example.data.remote.RecoverPasswordRequest
-import com.example.data.remote.RefreshTokenRequest
-import com.example.data.remote.SendAdminNotificationRpcRequest
-import com.example.data.remote.SignInRequest
-import com.example.data.remote.SignUpRequest
-import com.example.data.remote.SupabaseApiService
-import com.example.data.remote.SupabaseErrorParser
-import com.example.data.remote.UpdateOwnProfileRpcRequest
-import com.example.data.remote.UpdatePasswordRequest
-import com.example.data.remote.UserDeviceUpsertDto
-import kotlinx.coroutines.delay
+import com.example.data.remote.FirestoreMappers
+import com.example.data.remote.FirestoreTime
+import com.example.data.remote.MigratedProfileDto
+import com.example.domain.model.AccountStatus
 import com.example.domain.model.AppNotification
 import com.example.domain.model.AppRelease
+import com.example.domain.model.AppUpdatePolicy
 import com.example.domain.model.Asset
 import com.example.domain.model.AssetCondition
 import com.example.domain.model.AssetStatus
@@ -64,19 +47,26 @@ import com.example.domain.model.TicketStatus
 import com.example.domain.model.UserDevice
 import com.example.domain.model.UserProfile
 import com.example.domain.model.UserRole
+import com.example.domain.policy.RbacPolicy
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentReference
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaTypeOrNull
-import okhttp3.RequestBody.Companion.toRequestBody
-import java.io.IOException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
+import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.TimeZone
 import java.util.UUID
 
 sealed class AppResult<out T> {
@@ -84,14 +74,42 @@ sealed class AppResult<out T> {
     data class Error(val message: String, val isSessionExpired: Boolean = false) : AppResult<Nothing>()
 }
 
+sealed interface ResolvedGoogleAccount {
+    data class ProfileReady(val session: AuthSession, val profile: UserProfile) : ResolvedGoogleAccount
+    data class NeedsOnboarding(
+        val uid: String,
+        val email: String,
+        val suggestedName: String
+    ) : ResolvedGoogleAccount
+}
+
 class HelpDeskRepository(
-    private val api: SupabaseApiService,
+    private val context: Context,
     private val sessionStore: SecureSessionStore,
     private val deviceProvider: DeviceIdentifierProvider,
-    private val isBackendConfigured: () -> Boolean = { SupabaseConfig.isConfigured }
+    private val authProvider: () -> FirebaseAuth = { Firebase.auth },
+    private val firestoreProvider: () -> FirebaseFirestore = {
+        FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
+    }
 ) {
+    private val auth: FirebaseAuth by lazy { authProvider() }
+    private val db: FirebaseFirestore by lazy { firestoreProvider() }
+
     private val allowedMimeTypes = setOf("image/jpeg", "image/png", "image/webp", "application/pdf")
-    private val maxAttachmentBytes = 10L * 1024L * 1024L
+    private val maxInlineBytes = 550 * 1024 // < 1 MB limit after Base64 encoding
+
+    private fun requireUserId(): String =
+        auth.currentUser?.uid ?: throw IllegalStateException("Usuário não autenticado no Firebase.")
+
+    private fun requireEmail(): String =
+        auth.currentUser?.email?.trim()?.lowercase(Locale.US)
+            ?: throw IllegalStateException("E-mail Google não disponível na sessão atual.")
+
+    private fun isStaffRole(role: UserRole): Boolean =
+        role in setOf(UserRole.TECNICO, UserRole.CONSULTA, UserRole.ADMINISTRADOR, UserRole.SUPERADMIN)
+
+    private fun isAdminRole(role: UserRole): Boolean =
+        role == UserRole.ADMINISTRADOR || role == UserRole.SUPERADMIN
 
     suspend fun getDeviceMetadata(): DeviceMetadata = deviceProvider.collectMetadata()
 
@@ -99,243 +117,561 @@ class HelpDeskRepository(
         sessionStore.setRememberUser(enabled)
     }
 
-    suspend fun keepSessionAlive(forceRefresh: Boolean = false): AppResult<AuthSession?> = withContext(Dispatchers.IO) {
-        if (!isBackendConfigured()) return@withContext AppResult.Success(null)
-        val saved = sessionStore.readSession() ?: return@withContext AppResult.Success(null)
-        when (val outcome = ensureValidSession(saved, forceRefresh = forceRefresh)) {
-            is SessionRefreshOutcome.Valid -> AppResult.Success(outcome.session)
-            is SessionRefreshOutcome.TransientFailure -> AppResult.Error(outcome.message, isSessionExpired = false)
-            is SessionRefreshOutcome.InvalidSession -> {
-                sessionStore.clearSession()
-                AppResult.Error(outcome.message, isSessionExpired = true)
-            }
-        }
+    fun currentFirebaseUser(): FirebaseUser? = auth.currentUser
+
+    suspend fun buildAuthSession(user: FirebaseUser): AuthSession {
+        val tokenResult = runCatching { user.getIdToken(false).await() }.getOrNull()
+        val nowSec = System.currentTimeMillis() / 1000L
+        val expSec = (tokenResult?.expirationTimestamp ?: ((nowSec + 3600L) * 1000L)) / 1000L
+        return AuthSession(
+            accessToken = tokenResult?.token.orEmpty().ifBlank { user.uid },
+            refreshToken = user.uid,
+            userId = user.uid,
+            email = user.email?.trim()?.lowercase(Locale.US).orEmpty(),
+            expiresAtEpochSec = expSec
+        )
     }
 
-    suspend fun restoreSessionAndProfile(): AppResult<Pair<AuthSession, UserProfile>?> = withContext(Dispatchers.IO) {
-        if (!isBackendConfigured()) return@withContext AppResult.Success(null)
-        val saved = sessionStore.readSession() ?: return@withContext AppResult.Success(null)
-        val rememberEnabled = sessionStore.isRememberUserEnabled()
-        val cachedProfile = sessionStore.readCachedProfile()
+    suspend fun resolveOrClaimSignedInUser(
+        firebaseUser: FirebaseUser,
+        rememberUser: Boolean? = null
+    ): AppResult<ResolvedGoogleAccount> = withContext(Dispatchers.IO) {
+        val uid = firebaseUser.uid
+        val email = firebaseUser.email?.trim()?.lowercase(Locale.US).orEmpty()
+        if (email.isBlank()) {
+            return@withContext AppResult.Error("Sua conta Google não informou um endereço de e-mail válido.")
+        }
 
-        val activeSession = when (val outcome = ensureValidSession(saved)) {
-            is SessionRefreshOutcome.Valid -> outcome.session
-            is SessionRefreshOutcome.InvalidSession -> {
-                sessionStore.clearSession()
-                return@withContext AppResult.Error(outcome.message, isSessionExpired = true)
-            }
-            is SessionRefreshOutcome.TransientFailure -> {
-                if (rememberEnabled && cachedProfile != null) {
-                    return@withContext AppResult.Success(saved to cachedProfile)
-                }
-                return@withContext AppResult.Error(outcome.message, isSessionExpired = false)
+        val rememberOverride = rememberUser
+        val session = buildAuthSession(firebaseUser)
+        sessionStore.saveSession(session, rememberUserOverride = rememberOverride)
+
+        val profileSnap = try {
+            db.collection("profiles").document(uid).get().await()
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.GET, "profiles/$uid", auth)
+            return@withContext AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.GET))
+        }
+
+        val existing = FirestoreMappers.snapshotToProfile(profileSnap)
+        if (existing != null) {
+            ensureRoleRegistryConsistent(uid, existing)
+            claimLegacyOwnershipIfNeeded(uid, email)
+            sessionStore.saveCachedProfile(existing, rememberUserOverride = rememberOverride)
+            registerCurrentDevice(uid)
+            return@withContext AppResult.Success(ResolvedGoogleAccount.ProfileReady(session, existing))
+        }
+
+        // Verifica se existe pré-migração vinda do Supabase pelo SHA-256 do e-mail
+        val emailHash = FirestoreTime.emailSha256Hex(email)
+        val migratedSnap = runCatching {
+            db.collection("migrated_profiles").document(emailHash).get().await()
+        }.getOrNull()
+        val migrated = migratedSnap?.let { FirestoreMappers.snapshotToMigratedProfile(it) }
+        if (migrated != null && !migrated.claimed && firebaseUser.isEmailVerified) {
+            val claimRes = claimMigratedProfileTransaction(uid, email, emailHash, migrated)
+            if (claimRes is AppResult.Success) {
+                val claimedProfile = claimRes.data
+                ensureRoleRegistryConsistent(uid, claimedProfile)
+                claimLegacyOwnershipIfNeeded(uid, email)
+                sessionStore.saveCachedProfile(claimedProfile, rememberUserOverride = rememberOverride)
+                registerCurrentDevice(uid)
+                return@withContext AppResult.Success(ResolvedGoogleAccount.ProfileReady(session, claimedProfile))
             }
         }
 
-        var profileRes = fetchOwnProfile(activeSession)
-        if (profileRes is AppResult.Error && profileRes.isSessionExpired) {
-            when (val retryOutcome = ensureValidSession(activeSession, forceRefresh = true)) {
-                is SessionRefreshOutcome.Valid -> {
-                    profileRes = fetchOwnProfile(retryOutcome.session)
-                    if (profileRes is AppResult.Success) {
-                        sessionStore.saveCachedProfile(profileRes.data)
-                        registerCurrentDevice(retryOutcome.session)
-                        return@withContext AppResult.Success(retryOutcome.session to profileRes.data)
-                    }
-                }
-                is SessionRefreshOutcome.InvalidSession -> {
-                    sessionStore.clearSession()
-                    return@withContext AppResult.Error(retryOutcome.message, isSessionExpired = true)
-                }
-                is SessionRefreshOutcome.TransientFailure -> {
-                    if (rememberEnabled && cachedProfile != null) {
-                        return@withContext AppResult.Success(activeSession to cachedProfile)
-                    }
-                    return@withContext AppResult.Error(retryOutcome.message, isSessionExpired = false)
-                }
-            }
-        }
-
-        when (val finalRes = profileRes) {
-            is AppResult.Success -> {
-                sessionStore.saveCachedProfile(finalRes.data)
-                registerCurrentDevice(activeSession)
-                AppResult.Success(activeSession to finalRes.data)
-            }
-            is AppResult.Error -> {
-                if (finalRes.isSessionExpired) {
-                    sessionStore.clearSession()
-                    finalRes
-                } else if (rememberEnabled && cachedProfile != null) {
-                    AppResult.Success(activeSession to cachedProfile)
-                } else {
-                    finalRes
-                }
-            }
-        }
+        AppResult.Success(
+            ResolvedGoogleAccount.NeedsOnboarding(
+                uid = uid,
+                email = email,
+                suggestedName = firebaseUser.displayName?.trim().orEmpty()
+            )
+        )
     }
 
-    suspend fun signIn(
+    private suspend fun claimMigratedProfileTransaction(
+        uid: String,
         email: String,
-        password: String,
-        rememberUser: Boolean = true
-    ): AppResult<Pair<AuthSession, UserProfile>> =
-        withContext(Dispatchers.IO) {
-            if (!SupabaseConfig.isConfigured) {
-                return@withContext AppResult.Error("Supabase ainda não configurado. Informe SUPABASE_URL e SUPABASE_ANON_KEY no painel Secrets.")
-            }
-            safeApiCall {
-                val resp = api.signIn(SignInRequest(email.trim().lowercase(), password))
-                if (!resp.isSuccessful) {
-                    return@safeApiCall AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "auth"))
-                }
-                val body = resp.body()
-                val token = body?.accessToken
-                val refresh = body?.refreshToken
-                val userId = body?.user?.id
-                if (token.isNullOrBlank() || refresh.isNullOrBlank() || userId.isNullOrBlank()) {
-                    return@safeApiCall AppResult.Error("Resposta de autenticação inválida do servidor.")
-                }
-                val resolvedEmail = (body.user.email ?: email).trim().lowercase()
-                val expiresAt = body.expiresAt ?: (System.currentTimeMillis() / 1000L + (body.expiresIn ?: 3600L))
-                val session = AuthSession(token, refresh, userId, resolvedEmail, expiresAt)
-                sessionStore.saveSession(session, rememberUserOverride = rememberUser)
+        emailHash: String,
+        migrated: MigratedProfileDto
+    ): AppResult<UserProfile> = try {
+        val rank = MilitaryRank.fromApi(migrated.rankCode)
+        val bond = EmploymentBond.fromApi(migrated.bondType, rank)
+        val parsedRole = UserRole.fromApi(migrated.role)
+        val parsedStatus = AccountStatus.fromApi(migrated.status)
 
-                var profileRes = fetchOwnProfile(session)
-                if (profileRes is AppResult.Error && profileRes.message.contains("Perfil não encontrado")) {
-                    val meta = body.user.userMetadata.orEmpty()
-                    val fallbackName = (meta["full_name"] as? String)?.trim().orEmpty()
-                        .ifBlank { resolvedEmail.substringBefore("@").ifBlank { "Usuário STI" } }
-                    val fallbackWarName = (meta["war_name"] as? String)?.trim().orEmpty()
-                    val fallbackSector = (meta["sector"] as? String)?.trim().orEmpty()
-                        .ifBlank { "Não informado" }
-                    val fallbackRank = MilitaryRank.fromApi(meta["rank_code"] as? String)
-                    val fallbackBond = EmploymentBond.fromApi(meta["bond_type"] as? String, fallbackRank)
-                    runCatching {
-                        api.createOwnPendingProfile(
-                            bearer = "Bearer ${session.accessToken}",
-                            body = CreateProfileFallbackDto(
-                                id = session.userId,
-                                fullName = fallbackName,
-                                warName = fallbackWarName,
-                                bondType = fallbackBond.apiValue,
-                                email = resolvedEmail,
-                                sector = fallbackSector,
-                                rankCode = fallbackRank.code
+        val profileData = mutableMapOf<String, Any?>(
+            "fullName" to migrated.fullName.ifBlank { email.substringBefore("@") },
+            "warName" to migrated.warName,
+            "email" to email,
+            "bondType" to bond.apiValue,
+            "rankCode" to rank.code,
+            "sector" to migrated.sector.ifBlank { InstitutionalSector.OUTRO.label },
+            "role" to parsedRole.apiValue,
+            "status" to parsedStatus.apiValue,
+            "legacyUserId" to migrated.legacyUserId.takeIf { it.isNotBlank() },
+            "migratedEmailHash" to emailHash,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        ).filterValues { it != null } as Map<String, Any>
+
+        val batch = db.batch()
+        batch.set(db.collection("profiles").document(uid), profileData)
+        batch.update(
+            db.collection("migrated_profiles").document(emailHash),
+            mapOf(
+                "claimed" to true,
+                "claimedByUid" to uid,
+                "claimedAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        )
+        batch.commit().await()
+
+        val fresh = db.collection("profiles").document(uid).get().await()
+        val domain = FirestoreMappers.snapshotToProfile(fresh)
+            ?: migrated.toUserProfile(uid)
+        AppResult.Success(domain)
+    } catch (e: Exception) {
+        FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "profiles/$uid", auth)
+        AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.WRITE))
+    }
+
+    private suspend fun ensureRoleRegistryConsistent(uid: String, profile: UserProfile) {
+        if (profile.status != AccountStatus.APROVADO) return
+        if (isStaffRole(profile.role)) {
+            runCatching {
+                db.collection("staff").document(uid).set(
+                    mapOf(
+                        "userId" to uid,
+                        "role" to profile.role.apiValue,
+                        "operational" to (profile.role != UserRole.CONSULTA),
+                        "grantedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+        }
+        if (isAdminRole(profile.role)) {
+            runCatching {
+                db.collection("admins").document(uid).set(
+                    mapOf(
+                        "userId" to uid,
+                        "role" to profile.role.apiValue,
+                        "grantedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+        }
+    }
+
+    private suspend fun claimLegacyOwnershipIfNeeded(uid: String, email: String) {
+        runCatching {
+            val ticketsSnap = db.collection("tickets")
+                .whereEqualTo("requesterEmail", email)
+                .get()
+                .await()
+            if (!ticketsSnap.isEmpty) {
+                val batch = db.batch()
+                var changed = 0
+                ticketsSnap.documents.forEach { doc ->
+                    if (doc.getString("requesterId") != uid) {
+                        batch.update(doc.reference, mapOf("requesterId" to uid, "updatedAt" to FieldValue.serverTimestamp()))
+                        changed++
+                    }
+                }
+                if (changed > 0) batch.commit().await()
+            }
+        }
+        runCatching {
+            val roomsSnap = db.collection("chat_rooms")
+                .whereEqualTo("ownerEmail", email)
+                .whereIn("channelType", listOf(ChatChannelType.SUPPORT_DESK.apiValue, ChatChannelType.TICKET.apiValue))
+                .get()
+                .await()
+            if (!roomsSnap.isEmpty) {
+                val batch = db.batch()
+                var changed = 0
+                roomsSnap.documents.forEach { doc ->
+                    val members = (doc.get("memberUids") as? List<*>)?.filterIsInstance<String>().orEmpty()
+                    if (doc.getString("ownerUid") != uid || uid !in members) {
+                        val updatedMembers = (members + uid).distinct().take(20)
+                        batch.update(
+                            doc.reference,
+                            mapOf(
+                                "ownerUid" to uid,
+                                "memberUids" to updatedMembers,
+                                "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )
+                        changed++
                     }
-                    profileRes = fetchOwnProfile(session)
                 }
-                if (profileRes is AppResult.Error) {
-                    sessionStore.clearSession()
-                    return@safeApiCall profileRes
-                }
-                val profile = (profileRes as AppResult.Success).data
-                sessionStore.saveCachedProfile(profile, rememberUserOverride = rememberUser)
-                registerCurrentDevice(session)
-                AppResult.Success(session to profile)
+                if (changed > 0) batch.commit().await()
             }
         }
+        runCatching {
+            val notifSnap = db.collection("notifications")
+                .whereEqualTo("userEmail", email)
+                .get()
+                .await()
+            if (!notifSnap.isEmpty) {
+                val batch = db.batch()
+                var changed = 0
+                notifSnap.documents.forEach { doc ->
+                    if (doc.getString("userId") != uid) {
+                        batch.update(doc.reference, mapOf("userId" to uid, "updatedAt" to FieldValue.serverTimestamp()))
+                        changed++
+                    }
+                }
+                if (changed > 0) batch.commit().await()
+            }
+        }
+    }
 
-    suspend fun signUp(
+    suspend fun completeGoogleOnboarding(
         bond: EmploymentBond,
         rank: MilitaryRank,
         warName: String,
         fullName: String,
-        email: String,
-        password: String,
         sector: String,
-        termsAccepted: Boolean
-    ): AppResult<Pair<AuthSession?, UserProfile?>> = withContext(Dispatchers.IO) {
-        if (!SupabaseConfig.isConfigured) {
-            return@withContext AppResult.Error("Supabase ainda não configurado. Informe SUPABASE_URL e SUPABASE_ANON_KEY no painel Secrets.")
-        }
-        safeApiCall {
-            val normalizedEmail = email.trim().lowercase()
-            val trimmedName = fullName.trim()
-            val trimmedWarName = warName.trim()
-            val trimmedSector = sector.trim()
-            val effectiveRank = if (bond == EmploymentBond.MILITAR) rank else MilitaryRank.defaultForBond(bond)
-            val resp = api.signUp(
-                SignUpRequest(
-                    email = normalizedEmail,
-                    password = password,
-                    data = mapOf(
-                        "bond_type" to bond.apiValue,
-                        "rank_code" to effectiveRank.code,
-                        "war_name" to trimmedWarName,
-                        "full_name" to trimmedName,
-                        "sector" to trimmedSector,
-                        "terms_accepted" to termsAccepted.toString()
-                    )
+        rememberUser: Boolean = true
+    ): AppResult<Pair<AuthSession, UserProfile>> = withContext(Dispatchers.IO) {
+        val user = auth.currentUser
+            ?: return@withContext AppResult.Error("Sessão Google não encontrada. Faça login novamente.")
+        val uid = user.uid
+        val email = user.email?.trim()?.lowercase(Locale.US)
+            ?: return@withContext AppResult.Error("E-mail da conta Google inválido.")
+
+        val cleanName = fullName.trim()
+        val cleanWar = warName.trim()
+        val cleanSector = sector.trim().ifBlank { InstitutionalSector.OUTRO.label }
+        val effectiveRank = if (bond == EmploymentBond.MILITAR) rank else MilitaryRank.defaultForBond(bond)
+
+        val isBootstrapAdmin = email == BOOTSTRAP_SUPERADMIN_EMAIL && user.isEmailVerified
+        val initialRole = if (isBootstrapAdmin) UserRole.SUPERADMIN else UserRole.USUARIO
+        val initialStatus = if (isBootstrapAdmin) AccountStatus.APROVADO else AccountStatus.PENDENTE
+
+        val profileData = mutableMapOf<String, Any?>(
+            "fullName" to cleanName,
+            "warName" to cleanWar,
+            "email" to email,
+            "bondType" to bond.apiValue,
+            "rankCode" to effectiveRank.code,
+            "sector" to cleanSector,
+            "role" to initialRole.apiValue,
+            "status" to initialStatus.apiValue,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        ).filterValues { it != null } as Map<String, Any>
+
+        try {
+            db.collection("profiles").document(uid).set(profileData).await()
+            val profileSnap = db.collection("profiles").document(uid).get().await()
+            val created = FirestoreMappers.snapshotToProfile(profileSnap)
+                ?: UserProfile(
+                    id = uid,
+                    fullName = cleanName,
+                    email = email,
+                    sector = cleanSector,
+                    role = initialRole,
+                    status = initialStatus,
+                    bond = bond,
+                    rank = effectiveRank,
+                    warName = cleanWar
                 )
-            )
-            if (!resp.isSuccessful) {
-                return@safeApiCall AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "auth"))
-            }
-            val body = resp.body()
-            // Quando 'Confirm email' está ativo e o e-mail já existe, GoTrue retorna 200 com identities=[]
-            if (body?.accessToken.isNullOrBlank() && body?.identities != null && body.identities.isEmpty()) {
-                return@safeApiCall AppResult.Error("Este e-mail já está cadastrado. Tente entrar ou recuperar sua senha.")
-            }
-
-            val token = body?.accessToken
-            val refresh = body?.refreshToken
-            val userId = body?.user?.id ?: body?.id
-            if (!token.isNullOrBlank() && !refresh.isNullOrBlank() && !userId.isNullOrBlank()) {
-                val expiresAt = body.expiresAt ?: (System.currentTimeMillis() / 1000L + (body.expiresIn ?: 3600L))
-                val session = AuthSession(token, refresh, userId, normalizedEmail, expiresAt)
-                sessionStore.saveSession(session)
-
-                var profileRes = fetchOwnProfile(session)
-                if (profileRes is AppResult.Error) {
-                    delay(350)
-                    // Tenta fallback seguro (sempre role=USUARIO e status=PENDENTE, validado por RLS)
-                    runCatching {
-                        api.createOwnPendingProfile(
-                            bearer = "Bearer ${session.accessToken}",
-                            body = CreateProfileFallbackDto(
-                                id = session.userId,
-                                fullName = trimmedName,
-                                warName = trimmedWarName,
-                                bondType = bond.apiValue,
-                                email = normalizedEmail,
-                                sector = trimmedSector,
-                                rankCode = effectiveRank.code
-                            )
-                        )
-                    }
-                    profileRes = fetchOwnProfile(session)
-                }
-
-                if (profileRes is AppResult.Success) {
-                    sessionStore.saveCachedProfile(profileRes.data)
-                    registerCurrentDevice(session)
-                    AppResult.Success(session to profileRes.data)
-                } else {
-                    sessionStore.clearSession()
-                    profileRes as AppResult.Error
-                }
-            } else {
-                AppResult.Success(null to null)
-            }
+            ensureRoleRegistryConsistent(uid, created)
+            val session = buildAuthSession(user)
+            sessionStore.saveSession(session, rememberUserOverride = rememberUser)
+            sessionStore.saveCachedProfile(created, rememberUserOverride = rememberUser)
+            registerCurrentDevice(uid)
+            AppResult.Success(session to created)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, "profiles/$uid", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.CREATE))
         }
     }
 
+    suspend fun clearDevicePushOnSignOut() = withContext(Dispatchers.IO) {
+        val uid = auth.currentUser?.uid
+        val meta = runCatching { deviceProvider.collectMetadata() }.getOrNull()
+        if (!uid.isNullOrBlank() && meta != null) {
+            val docId = "${uid}_${meta.installationUuid}"
+            runCatching {
+                db.collection("user_devices").document(docId).set(
+                    mapOf(
+                        "fcmToken" to FieldValue.delete(),
+                        "lastSeenAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                ).await()
+            }
+        }
+        sessionStore.clearSession()
+    }
+
+    suspend fun registerCurrentDevice(uid: String = requireUserId()): AppResult<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val meta = deviceProvider.collectMetadata()
+            val fcmToken = sessionStore.readFcmToken()
+            upsertUserDeviceInternal(uid, meta, fcmToken)
+            AppResult.Success(Unit)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "user_devices", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.WRITE))
+        }
+    }
+
+    suspend fun registerFcmDeviceToken(uid: String, fcmToken: String): AppResult<Unit> = withContext(Dispatchers.IO) {
+        val cleanToken = fcmToken.trim()
+        if (cleanToken.isBlank() || uid.isBlank()) return@withContext AppResult.Success(Unit)
+        try {
+            val meta = deviceProvider.collectMetadata()
+            upsertUserDeviceInternal(uid, meta, cleanToken)
+            AppResult.Success(Unit)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "user_devices", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.WRITE))
+        }
+    }
+
+    private suspend fun upsertUserDeviceInternal(uid: String, meta: DeviceMetadata, fcmToken: String?) {
+        val docId = "${uid}_${meta.installationUuid}"
+        val ref = db.collection("user_devices").document(docId)
+        val existingSnap = runCatching { ref.get().await() }.getOrNull()
+        if (existingSnap != null && existingSnap.exists()) {
+            val patch = mutableMapOf<String, Any?>(
+                "manufacturer" to meta.manufacturer,
+                "model" to meta.model,
+                "androidVersion" to meta.androidVersion,
+                "apiLevel" to meta.apiLevel,
+                "appVersion" to meta.appVersion,
+                "fcmToken" to fcmToken?.takeIf { it.isNotBlank() },
+                "lastSeenAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null } as Map<String, Any>
+            ref.update(patch).await()
+        } else {
+            val payload = mutableMapOf<String, Any?>(
+                "userId" to uid,
+                "installationUuid" to meta.installationUuid,
+                "manufacturer" to meta.manufacturer,
+                "model" to meta.model,
+                "androidVersion" to meta.androidVersion,
+                "apiLevel" to meta.apiLevel,
+                "appVersion" to meta.appVersion,
+                "fcmToken" to fcmToken?.takeIf { it.isNotBlank() },
+                "revoked" to false,
+                "firstRegisteredAt" to FieldValue.serverTimestamp(),
+                "lastSeenAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null } as Map<String, Any>
+            ref.set(payload).await()
+        }
+    }
+
+    suspend fun fetchOwnProfile(uid: String = requireUserId()): AppResult<UserProfile> = withContext(Dispatchers.IO) {
+        try {
+            val snap = db.collection("profiles").document(uid).get().await()
+            val profile = FirestoreMappers.snapshotToProfile(snap)
+                ?: return@withContext AppResult.Error("Perfil não encontrado. Conclua seu cadastro.")
+            AppResult.Success(profile)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.GET, "profiles/$uid", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.GET))
+        }
+    }
+
+    // --- REALTIME OBSERVERS ---
+    fun observeOwnProfile(uid: String): Flow<UserProfile?> = callbackFlow {
+        val reg = db.collection("profiles").document(uid)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    FirestoreErrorHandler.handleFirestoreError(error, OperationType.GET, "profiles/$uid", auth)
+                    return@addSnapshotListener
+                }
+                if (snap != null && snap.exists()) {
+                    trySend(FirestoreMappers.snapshotToProfile(snap))
+                }
+            }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeTickets(profile: UserProfile): Flow<List<Ticket>> = callbackFlow {
+        val query: Query = if (RbacPolicy.canViewAllTickets(profile)) {
+            db.collection("tickets")
+        } else {
+            db.collection("tickets").whereEqualTo("requesterId", profile.id)
+        }
+        val reg = query.addSnapshotListener { snap, error ->
+            if (error != null) {
+                FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "tickets", auth)
+                return@addSnapshotListener
+            }
+            val list = snap?.documents.orEmpty().mapNotNull { FirestoreMappers.snapshotToTicket(it) }
+            trySend(TicketQueueSorter.sortByHierarchyAndPriority(list))
+        }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeAssets(): Flow<List<Asset>> = callbackFlow {
+        val reg = db.collection("assets").addSnapshotListener { snap, error ->
+            if (error != null) {
+                FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "assets", auth)
+                return@addSnapshotListener
+            }
+            val list = snap?.documents.orEmpty()
+                .mapNotNull { FirestoreMappers.snapshotToAsset(it) }
+                .sortedBy { it.patrimonyCode.lowercase(Locale.US) }
+            trySend(list)
+        }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeMaintenanceRecords(): Flow<List<MaintenanceRecord>> = callbackFlow {
+        val reg = db.collection("maintenance_records").addSnapshotListener { snap, error ->
+            if (error != null) {
+                FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "maintenance_records", auth)
+                return@addSnapshotListener
+            }
+            val list = snap?.documents.orEmpty()
+                .mapNotNull { FirestoreMappers.snapshotToMaintenance(it) }
+                .sortedByDescending { it.performedAt }
+            trySend(list)
+        }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeNotifications(userId: String): Flow<List<AppNotification>> = callbackFlow {
+        val reg = db.collection("notifications")
+            .whereEqualTo("userId", userId)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "notifications", auth)
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents.orEmpty()
+                    .mapNotNull { FirestoreMappers.snapshotToNotification(it) }
+                    .sortedByDescending { it.createdAt }
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeChatRooms(profile: UserProfile): Flow<List<ChatRoom>> = callbackFlow {
+        val query: Query = if (RbacPolicy.canViewAllTickets(profile)) {
+            db.collection("chat_rooms")
+        } else {
+            db.collection("chat_rooms").whereArrayContains("memberUids", profile.id)
+        }
+        val reg = query.addSnapshotListener { snap, error ->
+            if (error != null) {
+                FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "chat_rooms", auth)
+                return@addSnapshotListener
+            }
+            val list = snap?.documents.orEmpty()
+                .mapNotNull { FirestoreMappers.snapshotToChatRoom(it) }
+                .sortedByDescending { it.lastMessageAt.ifBlank { it.updatedAt } }
+            trySend(list)
+        }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeChatMessages(roomId: String, profile: UserProfile): Flow<List<ChatMessage>> = callbackFlow {
+        val base = db.collection("chat_rooms").document(roomId).collection("messages")
+        val query: Query = if (RbacPolicy.canViewAllTickets(profile)) {
+            base
+        } else {
+            base.whereArrayContains("memberUids", profile.id)
+        }
+        val reg = query.addSnapshotListener { snap, error ->
+            if (error != null) {
+                FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "chat_rooms/$roomId/messages", auth)
+                return@addSnapshotListener
+            }
+            val list = snap?.documents.orEmpty()
+                .mapNotNull { FirestoreMappers.snapshotToChatMessage(it) }
+                .filter { !it.isInternal || RbacPolicy.canAttendTickets(profile) }
+                .sortedBy { it.createdAt }
+            trySend(list)
+        }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeTicketComments(ticketId: String, profile: UserProfile): Flow<List<TicketComment>> = callbackFlow {
+        val base = db.collection("tickets").document(ticketId).collection("comments")
+        val query: Query = if (RbacPolicy.canViewAllTickets(profile)) {
+            base
+        } else {
+            base.whereEqualTo("internal", false)
+        }
+        val reg = query.addSnapshotListener { snap, error ->
+            if (error != null) {
+                FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "tickets/$ticketId/comments", auth)
+                return@addSnapshotListener
+            }
+            val list = snap?.documents.orEmpty()
+                .mapNotNull { FirestoreMappers.snapshotToTicketComment(it) }
+                .sortedBy { it.createdAt }
+            trySend(list)
+        }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeAllProfiles(): Flow<List<UserProfile>> = callbackFlow {
+        val reg = db.collection("profiles").addSnapshotListener { snap, error ->
+            if (error != null) {
+                FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "profiles", auth)
+                return@addSnapshotListener
+            }
+            val list = snap?.documents.orEmpty()
+                .mapNotNull { FirestoreMappers.snapshotToProfile(it) }
+                .sortedByDescending { it.createdAt }
+            trySend(list)
+        }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeDevices(profile: UserProfile): Flow<List<UserDevice>> = callbackFlow {
+        val query: Query = if (RbacPolicy.canAccessAdminPanel(profile)) {
+            db.collection("user_devices")
+        } else {
+            db.collection("user_devices").whereEqualTo("userId", profile.id)
+        }
+        val reg = query.addSnapshotListener { snap, error ->
+            if (error != null) {
+                FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "user_devices", auth)
+                return@addSnapshotListener
+            }
+            val list = snap?.documents.orEmpty()
+                .mapNotNull { FirestoreMappers.snapshotToUserDevice(it) }
+                .sortedByDescending { it.lastSeenAt }
+            trySend(list)
+        }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeAuditLogs(): Flow<List<AuditLog>> = callbackFlow {
+        val reg = db.collection("audit_logs").addSnapshotListener { snap, error ->
+            if (error != null) {
+                FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "audit_logs", auth)
+                return@addSnapshotListener
+            }
+            val list = snap?.documents.orEmpty()
+                .mapNotNull { FirestoreMappers.snapshotToAuditLog(it) }
+                .sortedByDescending { it.createdAt }
+            trySend(list)
+        }
+        awaitClose { reg.remove() }
+    }
+
+    // --- CATALOGS ---
     suspend fun fetchSectorsCatalog(): List<SectorOption> = withContext(Dispatchers.IO) {
         val fallback = InstitutionalSector.entries.map {
             SectorOption(id = it.name, name = it.label, isActive = true)
         }
-        if (!SupabaseConfig.isConfigured) return@withContext fallback
         runCatching {
-            val resp = api.getSectors()
-            if (resp.isSuccessful) {
-                val items = resp.body().orEmpty().mapNotNull { it.toDomain() }
-                if (items.isNotEmpty()) items else fallback
-            } else {
-                fallback
-            }
+            val snap = db.collection("sectors").get().await()
+            val items = snap.documents.mapNotNull { FirestoreMappers.snapshotToSector(it) }
+                .sortedBy { it.name.lowercase(Locale.US) }
+            if (items.isNotEmpty()) items else fallback
         }.getOrDefault(fallback)
     }
 
@@ -351,227 +687,70 @@ class HelpDeskRepository(
                 isActive = true
             )
         }
-        if (!SupabaseConfig.isConfigured) return@withContext fallback
         runCatching {
-            val resp = api.getMilitaryRanks()
-            if (resp.isSuccessful) {
-                val items = resp.body().orEmpty().map { it.toDomain() }
-                if (items.isNotEmpty()) items else fallback
-            } else {
-                fallback
-            }
+            val snap = db.collection("military_ranks").get().await()
+            val items = snap.documents.mapNotNull { FirestoreMappers.snapshotToRankCatalog(it) }
+                .sortedByDescending { it.rankLevel }
+            if (items.isNotEmpty()) items else fallback
         }.getOrDefault(fallback)
     }
 
-    suspend fun recoverPassword(email: String): AppResult<Unit> = withContext(Dispatchers.IO) {
-        if (!SupabaseConfig.isConfigured) {
-            return@withContext AppResult.Error("Supabase ainda não configurado.")
-        }
-        safeApiCall {
-            val resp = api.recoverPassword(RecoverPasswordRequest(email.trim().lowercase()))
-            if (resp.isSuccessful) AppResult.Success(Unit)
-            else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "auth"))
+    // --- DEVICES ---
+    suspend fun fetchDevices(profile: UserProfile): AppResult<List<UserDevice>> = withContext(Dispatchers.IO) {
+        try {
+            val snap = if (RbacPolicy.canAccessAdminPanel(profile)) {
+                db.collection("user_devices").get().await()
+            } else {
+                db.collection("user_devices").whereEqualTo("userId", profile.id).get().await()
+            }
+            AppResult.Success(snap.documents.mapNotNull { FirestoreMappers.snapshotToUserDevice(it) })
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.LIST, "user_devices", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.LIST))
         }
     }
 
-    suspend fun changePassword(newPassword: String): AppResult<Unit> = withAuthorizedSession { bearer, _ ->
-        val cleanPassword = newPassword.trim()
-        if (cleanPassword.length < 8) {
-            return@withAuthorizedSession AppResult.Error("A nova senha deve conter pelo menos 8 caracteres.")
-        }
-        val resp = api.updateUserPassword(
-            bearer = bearer,
-            body = UpdatePasswordRequest(password = cleanPassword)
-        )
-        if (resp.isSuccessful) {
+    suspend fun revokeOwnDevice(deviceId: String): AppResult<Unit> = withContext(Dispatchers.IO) {
+        try {
+            db.collection("user_devices").document(deviceId).update(
+                mapOf(
+                    "revoked" to true,
+                    "fcmToken" to FieldValue.delete(),
+                    "lastSeenAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
             AppResult.Success(Unit)
-        } else {
-            AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "auth"))
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, "user_devices/$deviceId", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.UPDATE))
         }
-    }
-
-    suspend fun signOut(): Unit = withContext(Dispatchers.IO) {
-        val current = sessionStore.readSession()
-        if (current != null && isBackendConfigured()) {
-            val bearer = "Bearer ${current.accessToken}"
-            val meta = runCatching { deviceProvider.collectMetadata() }.getOrNull()
-            if (meta != null) {
-                val now = nowIsoUtc()
-                // Limpa fcm_token em public.user_devices filtrando estritamente por (user_id, installation_uuid)
-                runCatching {
-                    api.patchDeviceByInstallation(
-                        bearer = bearer,
-                        userIdFilter = "eq.${current.userId}",
-                        installationUuidFilter = "eq.${meta.installationUuid}",
-                        patch = mapOf(
-                            "fcm_token" to null,
-                            "last_seen_at" to now
-                        )
-                    )
-                }
-                // Compatibilidade retroativa com public.device_tokens (se migration 010 aplicada)
-                runCatching {
-                    api.deactivateDeviceToken(
-                        bearer = bearer,
-                        userIdFilter = "eq.${current.userId}",
-                        installationIdFilter = "eq.${meta.installationUuid}",
-                        patch = mapOf("active" to false, "updated_at" to now)
-                    )
-                }
-            }
-            runCatching { api.signOut(bearer) }
-        }
-        sessionStore.clearSession()
-    }
-
-    suspend fun registerFcmDeviceToken(session: AuthSession, fcmToken: String): AppResult<Unit> = withContext(Dispatchers.IO) {
-        val cleanToken = fcmToken.trim()
-        if (cleanToken.isBlank() || !isBackendConfigured()) {
-            return@withContext AppResult.Success(Unit)
-        }
-        safeApiCall {
-            val meta = deviceProvider.collectMetadata()
-            val now = nowIsoUtc()
-            val bearer = "Bearer ${session.accessToken}"
-
-            // 1. Garante registro do aparelho em public.user_devices (sem sobrescrever is_revoked)
-            runCatching {
-                api.upsertDevice(
-                    bearer = bearer,
-                    body = UserDeviceUpsertDto(
-                        userId = session.userId,
-                        installationUuid = meta.installationUuid,
-                        manufacturer = meta.manufacturer,
-                        model = meta.model,
-                        androidVersion = meta.androidVersion,
-                        apiLevel = meta.apiLevel,
-                        appVersion = meta.appVersion,
-                        lastSeenAt = now
-                    )
-                )
-            }
-
-            // 2. Atualiza fcm_token diretamente em public.user_devices filtrando por (user_id, installation_uuid)
-            val devicePatchResp = api.patchDeviceByInstallation(
-                bearer = bearer,
-                userIdFilter = "eq.${session.userId}",
-                installationUuidFilter = "eq.${meta.installationUuid}",
-                patch = mapOf(
-                    "fcm_token" to cleanToken,
-                    "last_seen_at" to now
-                )
-            )
-
-            // 3. Compatibilidade retroativa (best-effort) com public.device_tokens caso exista no banco
-            runCatching {
-                api.upsertDeviceToken(
-                    bearer = bearer,
-                    body = DeviceTokenUpsertDto(
-                        userId = session.userId,
-                        installationId = meta.installationUuid,
-                        fcmToken = cleanToken,
-                        deviceModel = meta.model,
-                        manufacturer = meta.manufacturer,
-                        androidVersion = meta.androidVersion,
-                        appVersion = meta.appVersion,
-                        active = true,
-                        updatedAt = now,
-                        lastSeenAt = now
-                    )
-                )
-            }
-
-            if (devicePatchResp.isSuccessful) AppResult.Success(Unit)
-            else AppResult.Error(parseErrorMessage(devicePatchResp.code(), devicePatchResp.errorBody()?.string()))
-        }
-    }
-
-    suspend fun fetchOwnProfile(session: AuthSession): AppResult<UserProfile> = withContext(Dispatchers.IO) {
-        safeApiCall {
-            val resp = api.getProfiles(bearer = "Bearer ${session.accessToken}", idFilter = "eq.${session.userId}")
-            if (resp.code() == 401) {
-                return@safeApiCall AppResult.Error("Sessão expirada.", isSessionExpired = true)
-            }
-            if (!resp.isSuccessful) {
-                return@safeApiCall AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rest/profiles"))
-            }
-            val dto = resp.body()?.firstOrNull()
-                ?: return@safeApiCall AppResult.Error("Perfil não encontrado no banco. Verifique a migration do trigger de perfis.")
-            AppResult.Success(dto.toDomain())
-        }
-    }
-
-    suspend fun registerCurrentDevice(session: AuthSession): AppResult<Unit> = withContext(Dispatchers.IO) {
-        safeApiCall {
-            val meta = deviceProvider.collectMetadata()
-            val resp = api.upsertDevice(
-                bearer = "Bearer ${session.accessToken}",
-                body = UserDeviceUpsertDto(
-                    userId = session.userId,
-                    installationUuid = meta.installationUuid,
-                    manufacturer = meta.manufacturer,
-                    model = meta.model,
-                    androidVersion = meta.androidVersion,
-                    apiLevel = meta.apiLevel,
-                    appVersion = meta.appVersion,
-                    lastSeenAt = nowIsoUtc()
-                )
-            )
-            if (resp.isSuccessful) AppResult.Success(Unit)
-            else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
-        }
-    }
-
-    suspend fun fetchDevices(userIdFilter: String? = null): AppResult<List<UserDevice>> = withAuthorizedSession { bearer, _ ->
-        val resp = api.getDevices(bearer = bearer, userIdFilter = userIdFilter?.let { "eq.$it" })
-        if (resp.isSuccessful) AppResult.Success(resp.body().orEmpty().map { it.toDomain() })
-        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
-    }
-
-    suspend fun revokeOwnDevice(deviceId: String): AppResult<Unit> = withAuthorizedSession { bearer, _ ->
-        val resp = api.patchDevice(
-            bearer = bearer,
-            idFilter = "eq.$deviceId",
-            patch = mapOf("is_revoked" to true, "fcm_token" to null)
-        )
-        if (resp.isSuccessful) AppResult.Success(Unit)
-        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
-    }
-
-    suspend fun markNotificationOpened(notificationId: String): AppResult<Unit> = withAuthorizedSession { bearer, _ ->
-        val cleanId = notificationId.trim()
-        if (cleanId.isBlank()) return@withAuthorizedSession AppResult.Success(Unit)
-        runCatching { api.markNotificationRead(bearer = bearer, idFilter = "eq.$cleanId") }
-        runCatching {
-            api.invokeMarkNotificationOpenedRpc(
-                bearer = bearer,
-                body = MarkNotificationOpenedRpcRequest(notificationId = cleanId)
-            )
-        }
-        AppResult.Success(Unit)
     }
 
     // --- TICKETS ---
-    suspend fun fetchTickets(): AppResult<List<Ticket>> = withAuthorizedSession { bearer, _ ->
-        val resp = api.getTickets(bearer = bearer)
-        if (resp.isSuccessful) {
-            val sorted = TicketQueueSorter.sortByHierarchyAndPriority(
-                resp.body().orEmpty().map { it.toDomain() }
-            )
-            AppResult.Success(sorted)
-        } else {
-            AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
+    suspend fun fetchTickets(profile: UserProfile): AppResult<List<Ticket>> = withContext(Dispatchers.IO) {
+        try {
+            val snap = if (RbacPolicy.canViewAllTickets(profile)) {
+                db.collection("tickets").get().await()
+            } else {
+                db.collection("tickets").whereEqualTo("requesterId", profile.id).get().await()
+            }
+            val list = snap.documents.mapNotNull { FirestoreMappers.snapshotToTicket(it) }
+            AppResult.Success(TicketQueueSorter.sortByHierarchyAndPriority(list))
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.LIST, "tickets", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.LIST))
         }
     }
 
-    suspend fun fetchTicketById(ticketId: String): AppResult<Ticket?> = withAuthorizedSession { bearer, _ ->
+    suspend fun fetchTicketById(ticketId: String): AppResult<Ticket?> = withContext(Dispatchers.IO) {
         val cleanId = ticketId.trim()
-        if (cleanId.isBlank()) return@withAuthorizedSession AppResult.Success(null)
-        val resp = api.getTicketById(bearer = bearer, idFilter = "eq.$cleanId")
-        if (resp.isSuccessful) {
-            AppResult.Success(resp.body()?.firstOrNull()?.toDomain())
-        } else {
-            AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
+        if (cleanId.isBlank()) return@withContext AppResult.Success(null)
+        try {
+            val snap = db.collection("tickets").document(cleanId).get().await()
+            AppResult.Success(FirestoreMappers.snapshotToTicket(snap))
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.GET, "tickets/$cleanId", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.GET))
         }
     }
 
@@ -585,23 +764,18 @@ class HelpDeskRepository(
         location: String,
         asset: Asset?,
         clientProtocol: String? = null
-    ): AppResult<Ticket> = withAuthorizedSession { bearer, _ ->
+    ): AppResult<Ticket> = withContext(Dispatchers.IO) {
+        val uid = runCatching { requireUserId() }.getOrNull()
+            ?: return@withContext AppResult.Error("Sessão expirada. Faça login novamente.", isSessionExpired = true)
+
         val cleanTitle = title.trim()
         val cleanDesc = description.trim()
         val cleanSector = sector.trim()
         val cleanLocation = location.trim()
-        if (cleanTitle.length < 4) {
-            return@withAuthorizedSession AppResult.Error("Informe um título objetivo com pelo menos 4 caracteres.")
-        }
-        if (cleanDesc.length < 8) {
-            return@withAuthorizedSession AppResult.Error("Descreva o problema com pelo menos 8 caracteres.")
-        }
-        if (cleanSector.isBlank()) {
-            return@withAuthorizedSession AppResult.Error("Selecione o setor solicitante.")
-        }
-        if (cleanLocation.isBlank()) {
-            return@withAuthorizedSession AppResult.Error("Informe a localização do atendimento antes de enviar.")
-        }
+        if (cleanTitle.length < 4) return@withContext AppResult.Error("Informe um título objetivo com pelo menos 4 caracteres.")
+        if (cleanDesc.length < 8) return@withContext AppResult.Error("Descreva o problema com pelo menos 8 caracteres.")
+        if (cleanSector.isBlank()) return@withContext AppResult.Error("Selecione o setor solicitante.")
+        if (cleanLocation.isBlank()) return@withContext AppResult.Error("Informe a localização do atendimento antes de enviar.")
 
         val effectivePriority = if (profile.rank.isCommandPriority && priority in setOf(TicketPriority.BAIXA, TicketPriority.MEDIA)) {
             TicketPriority.ALTA
@@ -613,42 +787,88 @@ class HelpDeskRepository(
             val uniqueSuffix = UUID.randomUUID().toString().replace("-", "").take(6).uppercase(Locale.US)
             "STI-$yearStr-$uniqueSuffix"
         }
+        val queueScore = TicketQueueSorter.computeQueueScore(profile.rank, effectivePriority)
+        val ticketRef = db.collection("tickets").document()
+        val payload = mutableMapOf<String, Any?>(
+            "protocol" to protocol,
+            "requesterId" to uid,
+            "requesterEmail" to profile.email,
+            "requesterName" to profile.displayName,
+            "requesterRankCode" to profile.rank.code,
+            "requesterRankLevel" to profile.rank.level,
+            "sector" to cleanSector,
+            "location" to cleanLocation,
+            "title" to cleanTitle,
+            "description" to cleanDesc,
+            "category" to category.apiValue,
+            "priority" to effectivePriority.apiValue,
+            "assetId" to asset?.id,
+            "assetLabel" to asset?.let { "${it.patrimonyCode} — ${it.identification}" },
+            "status" to TicketStatus.ABERTO.apiValue,
+            "queueScore" to queueScore,
+            "openedAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        ).filterValues { it != null } as Map<String, Any>
 
-        val resp = api.createTicket(
-            bearer = bearer,
-            body = CreateTicketDto(
-                protocol = protocol,
-                requesterId = profile.id,
-                requesterName = profile.displayName,
-                requesterRankCode = profile.rank.code,
-                requesterRankLevel = profile.rank.level,
-                sector = cleanSector,
-                location = cleanLocation,
-                title = cleanTitle,
-                description = cleanDesc,
-                category = category.apiValue,
-                priority = effectivePriority.apiValue,
-                assetId = asset?.id,
-                assetLabel = asset?.let { "${it.patrimonyCode} — ${it.identification}" }
-            )
-        )
-        val created = resp.body()?.firstOrNull()?.toDomain()
-        if (resp.isSuccessful && created != null) {
+        try {
+            ticketRef.set(payload).await()
+            val histRef = ticketRef.collection("history").document()
             runCatching {
-                api.addTicketHistory(
-                    bearer = bearer,
-                    body = CreateTicketHistoryDto(
-                        ticketId = created.id,
-                        actorId = profile.id,
-                        actorName = profile.displayName,
-                        action = "Chamado aberto",
-                        newValue = created.status.label
+                histRef.set(
+                    mapOf(
+                        "ticketId" to ticketRef.id,
+                        "requesterId" to uid,
+                        "actorId" to uid,
+                        "actorName" to profile.displayName,
+                        "action" to "Chamado aberto",
+                        "newValue" to TicketStatus.ABERTO.label,
+                        "createdAt" to FieldValue.serverTimestamp()
                     )
-                )
+                ).await()
             }
+            val createdSnap = ticketRef.get().await()
+            val created = FirestoreMappers.snapshotToTicket(createdSnap)
+                ?: Ticket(
+                    id = ticketRef.id,
+                    protocol = protocol,
+                    requesterId = uid,
+                    requesterName = profile.displayName,
+                    requesterRank = profile.rank,
+                    requesterRankLevel = profile.rank.level,
+                    sector = cleanSector,
+                    location = cleanLocation,
+                    title = cleanTitle,
+                    description = cleanDesc,
+                    category = category,
+                    priority = effectivePriority,
+                    assetId = asset?.id,
+                    assetLabel = asset?.let { "${it.patrimonyCode} — ${it.identification}" },
+                    status = TicketStatus.ABERTO,
+                    openedAt = FirestoreTime.nowIsoUtc(),
+                    queueScore = queueScore
+                )
+            notifyOperationalStaffOnNewTicket(created)
             AppResult.Success(created)
-        } else {
-            AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, "tickets", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.CREATE))
+        }
+    }
+
+    private suspend fun notifyOperationalStaffOnNewTicket(ticket: Ticket) {
+        if (auth.currentUser == null) return
+        // Staff can receive notifications when another staff member acts; for self-created ticket,
+        // regular users are only allowed to notify themselves under strict notification create rules.
+        // We emit a local confirmation notification so requester sees it in Alertas.
+        runCatching {
+            createNotificationInternal(
+                userId = ticket.requesterId,
+                userEmail = null,
+                title = "Chamado ${ticket.protocol} registrado",
+                message = "${ticket.title} foi encaminhado para a fila da STI.",
+                eventType = "TICKET_CREATED",
+                referenceId = ticket.id
+            )
         }
     }
 
@@ -657,36 +877,56 @@ class HelpDeskRepository(
         ticket: Ticket,
         newStatus: TicketStatus,
         solutionApplied: String? = null
-    ): AppResult<Ticket> = withAuthorizedSession { bearer, _ ->
+    ): AppResult<Ticket> = withContext(Dispatchers.IO) {
+        val uid = runCatching { requireUserId() }.getOrNull()
+            ?: return@withContext AppResult.Error("Sessão expirada.", isSessionExpired = true)
+        val ticketRef = db.collection("tickets").document(ticket.id)
         val patch = mutableMapOf<String, Any?>(
             "status" to newStatus.apiValue,
-            "updated_at" to nowIsoUtc()
+            "updatedAt" to FieldValue.serverTimestamp()
         )
         if (!solutionApplied.isNullOrBlank()) {
-            patch["solution_applied"] = solutionApplied.trim()
+            patch["solutionApplied"] = solutionApplied.trim()
         }
         if (newStatus == TicketStatus.RESOLVIDO || newStatus == TicketStatus.ENCERRADO) {
-            patch["closed_at"] = nowIsoUtc()
+            patch["closedAt"] = FieldValue.serverTimestamp()
         }
-        val resp = api.updateTicket(bearer = bearer, idFilter = "eq.${ticket.id}", patch = patch)
-        val updated = resp.body()?.firstOrNull()?.toDomain()
-        if (resp.isSuccessful && updated != null) {
+
+        try {
+            ticketRef.update(patch.filterValues { it != null } as Map<String, Any>).await()
             runCatching {
-                api.addTicketHistory(
-                    bearer = bearer,
-                    body = CreateTicketHistoryDto(
-                        ticketId = ticket.id,
-                        actorId = profile.id,
-                        actorName = profile.displayName,
-                        action = "Status atualizado",
-                        previousValue = ticket.status.label,
-                        newValue = newStatus.label
+                ticketRef.collection("history").document().set(
+                    mapOf(
+                        "ticketId" to ticket.id,
+                        "requesterId" to ticket.requesterId,
+                        "actorId" to uid,
+                        "actorName" to profile.displayName,
+                        "action" to "Status atualizado",
+                        "previousValue" to ticket.status.label,
+                        "newValue" to newStatus.label,
+                        "createdAt" to FieldValue.serverTimestamp()
                     )
-                )
+                ).await()
             }
+            if (ticket.requesterId != uid) {
+                runCatching {
+                    createNotificationInternal(
+                        userId = ticket.requesterId,
+                        userEmail = null,
+                        title = "Chamado ${ticket.protocol}: ${newStatus.label}",
+                        message = solutionApplied?.takeIf { it.isNotBlank() }
+                            ?: "${profile.displayName} atualizou o status do chamado.",
+                        eventType = "TICKET_STATUS_CHANGED",
+                        referenceId = ticket.id
+                    )
+                }
+            }
+            val updated = FirestoreMappers.snapshotToTicket(ticketRef.get().await())
+                ?: ticket.copy(status = newStatus, solutionApplied = solutionApplied ?: ticket.solutionApplied)
             AppResult.Success(updated)
-        } else {
-            AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, "tickets/${ticket.id}", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.UPDATE))
         }
     }
 
@@ -695,135 +935,267 @@ class HelpDeskRepository(
         ticket: Ticket,
         technicianId: String,
         technicianName: String
-    ): AppResult<Ticket> = withAuthorizedSession { bearer, _ ->
+    ): AppResult<Ticket> = withContext(Dispatchers.IO) {
+        val uid = runCatching { requireUserId() }.getOrNull()
+            ?: return@withContext AppResult.Error("Sessão expirada.", isSessionExpired = true)
         val nextStatus = if (ticket.status == TicketStatus.ABERTO || ticket.status == TicketStatus.AGUARDANDO_ATENDIMENTO) {
             TicketStatus.EM_ANDAMENTO
         } else {
             ticket.status
         }
-        val patch = mapOf<String, Any?>(
-            "assigned_technician_auth_id" to technicianId,
-            "assigned_technician_name" to technicianName,
-            "status" to nextStatus.apiValue,
-            "updated_at" to nowIsoUtc()
-        )
-        val resp = api.updateTicket(bearer = bearer, idFilter = "eq.${ticket.id}", patch = patch)
-        val updated = resp.body()?.firstOrNull()?.toDomain()
-        if (resp.isSuccessful && updated != null) {
-            runCatching {
-                api.addTicketHistory(
-                    bearer = bearer,
-                    body = CreateTicketHistoryDto(
-                        ticketId = ticket.id,
-                        actorId = actor.id,
-                        actorName = actor.displayName,
-                        action = "Técnico atribuído",
-                        previousValue = ticket.assignedTechnicianName ?: "Não atribuído",
-                        newValue = technicianName
-                    )
+        val ticketRef = db.collection("tickets").document(ticket.id)
+        try {
+            ticketRef.update(
+                mapOf(
+                    "assignedTechnicianId" to technicianId,
+                    "assignedTechnicianName" to technicianName,
+                    "status" to nextStatus.apiValue,
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
+            ).await()
+            runCatching {
+                ticketRef.collection("history").document().set(
+                    mapOf(
+                        "ticketId" to ticket.id,
+                        "requesterId" to ticket.requesterId,
+                        "actorId" to uid,
+                        "actorName" to actor.displayName,
+                        "action" to "Técnico atribuído",
+                        "previousValue" to (ticket.assignedTechnicianName ?: "Não atribuído"),
+                        "newValue" to technicianName,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
             }
+            if (ticket.requesterId != uid) {
+                runCatching {
+                    createNotificationInternal(
+                        userId = ticket.requesterId,
+                        userEmail = null,
+                        title = "Chamado ${ticket.protocol} atribuído",
+                        message = "$technicianName assumiu o atendimento do seu chamado.",
+                        eventType = "TICKET_ASSIGNED",
+                        referenceId = ticket.id
+                    )
+                }
+            }
+            val updated = FirestoreMappers.snapshotToTicket(ticketRef.get().await())
+                ?: ticket.copy(
+                    assignedTechnicianId = technicianId,
+                    assignedTechnicianName = technicianName,
+                    status = nextStatus
+                )
             AppResult.Success(updated)
-        } else {
-            AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, "tickets/${ticket.id}", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.UPDATE))
         }
     }
 
-    suspend fun deleteTicket(ticketId: String): AppResult<Unit> = withAuthorizedSession { bearer, _ ->
-        val resp = api.deleteTicket(bearer = bearer, idFilter = "eq.$ticketId")
-        if (resp.isSuccessful) AppResult.Success(Unit)
-        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
+    suspend fun deleteTicket(ticketId: String): AppResult<Unit> = withContext(Dispatchers.IO) {
+        try {
+            db.collection("tickets").document(ticketId).delete().await()
+            AppResult.Success(Unit)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.DELETE, "tickets/$ticketId", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.DELETE))
+        }
     }
 
-    suspend fun fetchTicketComments(ticketId: String): AppResult<List<TicketComment>> = withAuthorizedSession { bearer, _ ->
-        val resp = api.getTicketComments(bearer = bearer, ticketIdFilter = "eq.$ticketId")
-        if (resp.isSuccessful) AppResult.Success(resp.body().orEmpty().map { it.toDomain() })
-        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
-    }
+    suspend fun fetchTicketComments(ticketId: String, profile: UserProfile): AppResult<List<TicketComment>> =
+        withContext(Dispatchers.IO) {
+            try {
+                val base = db.collection("tickets").document(ticketId).collection("comments")
+                val snap = if (RbacPolicy.canViewAllTickets(profile)) {
+                    base.get().await()
+                } else {
+                    base.whereEqualTo("internal", false).get().await()
+                }
+                val list = snap.documents.mapNotNull { FirestoreMappers.snapshotToTicketComment(it) }
+                    .sortedBy { it.createdAt }
+                AppResult.Success(list)
+            } catch (e: Exception) {
+                FirestoreErrorHandler.handleFirestoreError(e, OperationType.LIST, "tickets/$ticketId/comments", auth)
+                AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.LIST))
+            }
+        }
 
     suspend fun addTicketComment(
         profile: UserProfile,
         ticketId: String,
+        ticketRequesterId: String,
         content: String,
         isInternal: Boolean
-    ): AppResult<TicketComment> = withAuthorizedSession { bearer, _ ->
-        val resp = api.addTicketComment(
-            bearer = bearer,
-            body = CreateTicketCommentDto(
-                ticketId = ticketId,
-                authorId = profile.id,
-                authorName = profile.displayName,
-                authorRole = profile.role.apiValue,
-                content = content.trim(),
-                isInternal = isInternal
-            )
+    ): AppResult<TicketComment> = withContext(Dispatchers.IO) {
+        val uid = runCatching { requireUserId() }.getOrNull()
+            ?: return@withContext AppResult.Error("Sessão expirada.", isSessionExpired = true)
+        val cleanContent = content.trim()
+        if (cleanContent.isBlank()) {
+            return@withContext AppResult.Error("Digite uma mensagem para enviar.")
+        }
+        val ref = db.collection("tickets").document(ticketId).collection("comments").document()
+        val payload = mapOf(
+            "ticketId" to ticketId,
+            "requesterId" to ticketRequesterId,
+            "authorId" to uid,
+            "authorName" to profile.displayName,
+            "authorRole" to profile.role.apiValue,
+            "content" to cleanContent.take(2000),
+            "internal" to isInternal,
+            "createdAt" to FieldValue.serverTimestamp()
         )
-        val created = resp.body()?.firstOrNull()?.toDomain()
-        if (resp.isSuccessful && created != null) AppResult.Success(created)
-        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
+        try {
+            ref.set(payload).await()
+            val snap = ref.get().await()
+            val created = FirestoreMappers.snapshotToTicketComment(snap)
+                ?: TicketComment(
+                    id = ref.id,
+                    ticketId = ticketId,
+                    authorId = uid,
+                    authorName = profile.displayName,
+                    authorRole = profile.role,
+                    content = cleanContent,
+                    isInternal = isInternal,
+                    createdAt = FirestoreTime.nowIsoUtc()
+                )
+            AppResult.Success(created)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, "tickets/$ticketId/comments", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.CREATE))
+        }
     }
 
-    suspend fun fetchTicketHistory(ticketId: String): AppResult<List<TicketHistoryEntry>> = withAuthorizedSession { bearer, _ ->
-        val resp = api.getTicketHistory(bearer = bearer, ticketIdFilter = "eq.$ticketId")
-        if (resp.isSuccessful) AppResult.Success(resp.body().orEmpty().map { it.toDomain() })
-        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
-    }
+    suspend fun fetchTicketHistory(ticketId: String, profile: UserProfile): AppResult<List<TicketHistoryEntry>> =
+        withContext(Dispatchers.IO) {
+            try {
+                val base = db.collection("tickets").document(ticketId).collection("history")
+                val snap = base.get().await()
+                val list = snap.documents.mapNotNull { FirestoreMappers.snapshotToTicketHistory(it) }
+                    .sortedBy { it.createdAt }
+                AppResult.Success(list)
+            } catch (e: Exception) {
+                FirestoreErrorHandler.handleFirestoreError(e, OperationType.LIST, "tickets/$ticketId/history", auth)
+                AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.LIST))
+            }
+        }
 
-    suspend fun fetchTicketAttachments(ticketId: String): AppResult<List<TicketAttachment>> = withAuthorizedSession { bearer, _ ->
-        val resp = api.getTicketAttachments(bearer = bearer, ticketIdFilter = "eq.$ticketId")
-        if (resp.isSuccessful) AppResult.Success(resp.body().orEmpty().map { it.toDomain() })
-        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
-    }
+    suspend fun fetchTicketAttachments(ticketId: String, profile: UserProfile): AppResult<List<TicketAttachment>> =
+        withContext(Dispatchers.IO) {
+            try {
+                val base = db.collection("tickets").document(ticketId).collection("attachments")
+                val snap = base.get().await()
+                val list = snap.documents.mapNotNull { FirestoreMappers.snapshotToTicketAttachment(it) }
+                    .sortedBy { it.createdAt }
+                AppResult.Success(list)
+            } catch (e: Exception) {
+                FirestoreErrorHandler.handleFirestoreError(e, OperationType.LIST, "tickets/$ticketId/attachments", auth)
+                AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.LIST))
+            }
+        }
 
     suspend fun uploadTicketAttachment(
         profile: UserProfile,
         ticketId: String,
+        ticketRequesterId: String,
         originalFileName: String,
         mimeType: String,
         bytes: ByteArray
-    ): AppResult<TicketAttachment> = withAuthorizedSession { bearer, _ ->
+    ): AppResult<TicketAttachment> = withContext(Dispatchers.IO) {
+        val uid = runCatching { requireUserId() }.getOrNull()
+            ?: return@withContext AppResult.Error("Sessão expirada.", isSessionExpired = true)
         if (mimeType !in allowedMimeTypes) {
-            return@withAuthorizedSession AppResult.Error("Tipo de arquivo não permitido. Use JPG, PNG, WEBP ou PDF.")
+            return@withContext AppResult.Error("Tipo de arquivo não permitido. Use JPG, PNG, WEBP ou PDF.")
         }
-        if (bytes.isEmpty() || bytes.size > maxAttachmentBytes) {
-            return@withAuthorizedSession AppResult.Error("Arquivo excede o limite de 10 MB.")
+        if (bytes.isEmpty()) {
+            return@withContext AppResult.Error("O arquivo selecionado está vazio.")
         }
-        val ext = when (mimeType) {
-            "image/png" -> "png"
-            "image/webp" -> "webp"
-            "application/pdf" -> "pdf"
-            else -> "jpg"
+
+        val (finalBytes, finalMime) = if (mimeType.startsWith("image/")) {
+            compressImageForFirestore(bytes, mimeType)
+        } else {
+            bytes to mimeType
         }
-        val randomizedPath = "$ticketId/${UUID.randomUUID()}.$ext"
-        val uploadResp = api.uploadAttachmentBinary(
-            bearer = bearer,
-            objectPath = randomizedPath,
-            body = bytes.toRequestBody(mimeType.toMediaTypeOrNull())
-        )
-        if (!uploadResp.isSuccessful) {
-            return@withAuthorizedSession AppResult.Error(parseErrorMessage(uploadResp.code(), uploadResp.errorBody()?.string()))
-        }
-        val metaResp = api.registerTicketAttachment(
-            bearer = bearer,
-            body = CreateTicketAttachmentDto(
-                ticketId = ticketId,
-                uploadedBy = profile.id,
-                fileName = originalFileName.take(120),
-                storagePath = randomizedPath,
-                mimeType = mimeType,
-                sizeBytes = bytes.size.toLong()
+
+        if (finalBytes.size > maxInlineBytes) {
+            return@withContext AppResult.Error(
+                "Arquivo excede o limite de 550 KB para armazenamento seguro no chamado."
             )
+        }
+
+        val encoded = Base64.encodeToString(finalBytes, Base64.NO_WRAP)
+        val dataUri = "data:$finalMime;base64,$encoded"
+        val cleanName = originalFileName.ifBlank { "anexo" }.take(120)
+        val ref = db.collection("tickets").document(ticketId).collection("attachments").document()
+
+        val payload = mapOf(
+            "ticketId" to ticketId,
+            "requesterId" to ticketRequesterId,
+            "uploadedBy" to uid,
+            "fileName" to cleanName,
+            "storagePath" to "inline://$ticketId/${ref.id}",
+            "mimeType" to finalMime,
+            "sizeBytes" to finalBytes.size.toLong(),
+            "inlineBase64" to dataUri,
+            "createdAt" to FieldValue.serverTimestamp()
         )
-        val created = metaResp.body()?.firstOrNull()?.toDomain()
-        if (metaResp.isSuccessful && created != null) AppResult.Success(created)
-        else AppResult.Error(parseErrorMessage(metaResp.code(), metaResp.errorBody()?.string()))
+        try {
+            ref.set(payload).await()
+            val snap = ref.get().await()
+            val created = FirestoreMappers.snapshotToTicketAttachment(snap)
+                ?: TicketAttachment(
+                    id = ref.id,
+                    ticketId = ticketId,
+                    uploadedBy = uid,
+                    fileName = cleanName,
+                    storagePath = dataUri,
+                    mimeType = finalMime,
+                    sizeBytes = finalBytes.size.toLong(),
+                    createdAt = FirestoreTime.nowIsoUtc()
+                )
+            AppResult.Success(created)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, "tickets/$ticketId/attachments", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.CREATE))
+        }
+    }
+
+    private fun compressImageForFirestore(rawBytes: ByteArray, mimeType: String): Pair<ByteArray, String> {
+        if (rawBytes.size <= maxInlineBytes) return rawBytes to mimeType
+        val bitmap = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size) ?: return rawBytes to mimeType
+        val maxDim = 1280f
+        val scale = minOf(maxDim / bitmap.width.coerceAtLeast(1), maxDim / bitmap.height.coerceAtLeast(1), 1f)
+        val target = if (scale < 1f) {
+            Bitmap.createScaledBitmap(
+                bitmap,
+                (bitmap.width * scale).toInt().coerceAtLeast(1),
+                (bitmap.height * scale).toInt().coerceAtLeast(1),
+                true
+            )
+        } else {
+            bitmap
+        }
+        var quality = 82
+        var outBytes: ByteArray
+        do {
+            val baos = ByteArrayOutputStream()
+            target.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+            outBytes = baos.toByteArray()
+            quality -= 12
+        } while (outBytes.size > maxInlineBytes && quality >= 30)
+        return outBytes to "image/jpeg"
     }
 
     // --- ASSETS & MAINTENANCE ---
-    suspend fun fetchAssets(): AppResult<List<Asset>> = withAuthorizedSession { bearer, _ ->
-        val resp = api.getAssets(bearer = bearer)
-        if (resp.isSuccessful) AppResult.Success(resp.body().orEmpty().map { it.toDomain() })
-        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
+    suspend fun fetchAssets(): AppResult<List<Asset>> = withContext(Dispatchers.IO) {
+        try {
+            val snap = db.collection("assets").get().await()
+            val list = snap.documents.mapNotNull { FirestoreMappers.snapshotToAsset(it) }
+                .sortedBy { it.patrimonyCode.lowercase(Locale.US) }
+            AppResult.Success(list)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.LIST, "assets", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.LIST))
+        }
     }
 
     suspend fun createAsset(
@@ -839,50 +1211,91 @@ class HelpDeskRepository(
         status: AssetStatus,
         warrantyUntil: String?,
         notes: String
-    ): AppResult<Asset> = withAuthorizedSession { bearer, _ ->
-        val resp = api.createAsset(
-            bearer = bearer,
-            body = CreateAssetDto(
-                patrimonyCode = patrimonyCode.trim(),
-                identification = identification.trim(),
-                assetType = type.apiValue,
-                manufacturer = manufacturer.trim(),
-                model = model.trim(),
-                serialNumber = serialNumber?.trim()?.ifBlank { null },
-                location = location.trim(),
-                responsibleName = responsibleName.trim(),
-                conditionState = condition.apiValue,
-                status = status.apiValue,
-                warrantyUntil = warrantyUntil?.trim()?.ifBlank { null },
-                notes = notes.trim()
-            )
-        )
-        val created = resp.body()?.firstOrNull()?.toDomain()
-        if (resp.isSuccessful && created != null) AppResult.Success(created)
-        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
+    ): AppResult<Asset> = withContext(Dispatchers.IO) {
+        val cleanPatrimony = patrimonyCode.trim()
+        val ref = db.collection("assets").document()
+        val payload = mutableMapOf<String, Any?>(
+            "patrimonyCode" to cleanPatrimony,
+            "identification" to identification.trim(),
+            "assetType" to type.apiValue,
+            "manufacturer" to manufacturer.trim(),
+            "model" to model.trim(),
+            "serialNumber" to serialNumber?.trim()?.ifBlank { null },
+            "location" to location.trim(),
+            "responsibleName" to responsibleName.trim(),
+            "conditionState" to condition.apiValue,
+            "status" to status.apiValue,
+            "warrantyUntil" to warrantyUntil?.trim()?.ifBlank { null },
+            "notes" to notes.trim().ifBlank { null },
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        ).filterValues { it != null } as Map<String, Any>
+
+        try {
+            ref.set(payload).await()
+            val snap = ref.get().await()
+            val created = FirestoreMappers.snapshotToAsset(snap)
+                ?: Asset(
+                    id = ref.id,
+                    patrimonyCode = cleanPatrimony,
+                    identification = identification.trim(),
+                    type = type,
+                    manufacturer = manufacturer.trim(),
+                    model = model.trim(),
+                    serialNumber = serialNumber?.trim()?.ifBlank { null },
+                    location = location.trim(),
+                    responsibleName = responsibleName.trim(),
+                    conditionState = condition,
+                    status = status,
+                    warrantyUntil = warrantyUntil?.trim()?.ifBlank { null },
+                    notes = notes.trim(),
+                    createdAt = FirestoreTime.nowIsoUtc()
+                )
+            AppResult.Success(created)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, "assets", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.CREATE))
+        }
     }
 
-    suspend fun updateAssetStatus(assetId: String, status: AssetStatus, condition: AssetCondition): AppResult<Asset> =
-        withAuthorizedSession { bearer, _ ->
-            val resp = api.updateAsset(
-                bearer = bearer,
-                idFilter = "eq.$assetId",
-                patch = mapOf(
+    suspend fun updateAssetStatus(
+        assetId: String,
+        status: AssetStatus,
+        condition: AssetCondition
+    ): AppResult<Asset> = withContext(Dispatchers.IO) {
+        val ref = db.collection("assets").document(assetId)
+        try {
+            ref.update(
+                mapOf(
                     "status" to status.apiValue,
-                    "condition_state" to condition.apiValue,
-                    "updated_at" to nowIsoUtc()
+                    "conditionState" to condition.apiValue,
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
-            )
-            val updated = resp.body()?.firstOrNull()?.toDomain()
-            if (resp.isSuccessful && updated != null) AppResult.Success(updated)
-            else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
+            ).await()
+            val updated = FirestoreMappers.snapshotToAsset(ref.get().await())
+                ?: return@withContext AppResult.Error("Equipamento não encontrado após atualização.")
+            AppResult.Success(updated)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, "assets/$assetId", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.UPDATE))
         }
+    }
 
     suspend fun fetchMaintenanceRecords(assetId: String? = null): AppResult<List<MaintenanceRecord>> =
-        withAuthorizedSession { bearer, _ ->
-            val resp = api.getMaintenanceRecords(bearer = bearer, assetIdFilter = assetId?.let { "eq.$it" })
-            if (resp.isSuccessful) AppResult.Success(resp.body().orEmpty().map { it.toDomain() })
-            else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
+        withContext(Dispatchers.IO) {
+            try {
+                val snap = if (!assetId.isNullOrBlank()) {
+                    db.collection("maintenance_records").whereEqualTo("assetId", assetId).get().await()
+                } else {
+                    db.collection("maintenance_records").get().await()
+                }
+                val list = snap.documents.mapNotNull { FirestoreMappers.snapshotToMaintenance(it) }
+                    .sortedByDescending { it.performedAt }
+                AppResult.Success(list)
+            } catch (e: Exception) {
+                FirestoreErrorHandler.handleFirestoreError(e, OperationType.LIST, "maintenance_records", auth)
+                AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.LIST))
+            }
         }
 
     suspend fun createMaintenanceRecord(
@@ -894,424 +1307,858 @@ class HelpDeskRepository(
         partsUsed: String,
         observations: String,
         result: String
-    ): AppResult<MaintenanceRecord> = withAuthorizedSession { bearer, _ ->
-        val resp = api.createMaintenanceRecord(
-            bearer = bearer,
-            body = CreateMaintenanceDto(
-                assetId = asset.id,
-                assetPatrimony = asset.patrimonyCode,
-                maintenanceType = type.apiValue,
-                description = description.trim(),
-                technicianId = technician.id,
-                technicianName = technician.fullName,
-                status = status.apiValue,
-                partsUsed = partsUsed.trim(),
-                observations = observations.trim(),
-                result = result.trim()
-            )
-        )
-        val created = resp.body()?.firstOrNull()?.toDomain()
-        if (resp.isSuccessful && created != null) AppResult.Success(created)
-        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
+    ): AppResult<MaintenanceRecord> = withContext(Dispatchers.IO) {
+        val uid = runCatching { requireUserId() }.getOrNull() ?: technician.id
+        val ref = db.collection("maintenance_records").document()
+        val payload = mutableMapOf<String, Any?>(
+            "assetId" to asset.id,
+            "assetPatrimony" to asset.patrimonyCode,
+            "maintenanceType" to type.apiValue,
+            "description" to description.trim(),
+            "technicianId" to uid,
+            "technicianName" to technician.fullName,
+            "status" to status.apiValue,
+            "partsUsed" to partsUsed.trim().ifBlank { null },
+            "observations" to observations.trim().ifBlank { null },
+            "result" to result.trim().ifBlank { null },
+            "performedAt" to FieldValue.serverTimestamp()
+        ).filterValues { it != null } as Map<String, Any>
+
+        try {
+            ref.set(payload).await()
+            val snap = ref.get().await()
+            val created = FirestoreMappers.snapshotToMaintenance(snap)
+                ?: MaintenanceRecord(
+                    id = ref.id,
+                    assetId = asset.id,
+                    assetPatrimony = asset.patrimonyCode,
+                    type = type,
+                    description = description.trim(),
+                    technicianId = uid,
+                    technicianName = technician.fullName,
+                    performedAt = FirestoreTime.nowIsoUtc(),
+                    status = status,
+                    partsUsed = partsUsed.trim(),
+                    observations = observations.trim(),
+                    result = result.trim()
+                )
+            AppResult.Success(created)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, "maintenance_records", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.CREATE))
+        }
     }
 
     // --- NOTIFICATIONS ---
-    suspend fun fetchNotifications(): AppResult<List<AppNotification>> = withAuthorizedSession { bearer, _ ->
-        val resp = api.getNotifications(bearer = bearer)
-        if (resp.isSuccessful) AppResult.Success(resp.body().orEmpty().map { it.toDomain() })
-        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
+    suspend fun fetchNotifications(userId: String = requireUserId()): AppResult<List<AppNotification>> =
+        withContext(Dispatchers.IO) {
+            try {
+                val snap = db.collection("notifications")
+                    .whereEqualTo("userId", userId)
+                    .get()
+                    .await()
+                val list = snap.documents.mapNotNull { FirestoreMappers.snapshotToNotification(it) }
+                    .sortedByDescending { it.createdAt }
+                AppResult.Success(list)
+            } catch (e: Exception) {
+                FirestoreErrorHandler.handleFirestoreError(e, OperationType.LIST, "notifications", auth)
+                AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.LIST))
+            }
+        }
+
+    suspend fun markNotificationRead(id: String): AppResult<Unit> = withContext(Dispatchers.IO) {
+        try {
+            db.collection("notifications").document(id).update(
+                mapOf("read" to true, "updatedAt" to FieldValue.serverTimestamp())
+            ).await()
+            AppResult.Success(Unit)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, "notifications/$id", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.UPDATE))
+        }
     }
 
-    suspend fun markNotificationRead(id: String): AppResult<Unit> = withAuthorizedSession { bearer, _ ->
-        val resp = api.markNotificationRead(bearer = bearer, idFilter = "eq.$id")
-        if (resp.isSuccessful) AppResult.Success(Unit)
-        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
-    }
+    suspend fun markNotificationOpened(notificationId: String): AppResult<Unit> =
+        markNotificationRead(notificationId.trim())
 
-    suspend fun markAllNotificationsRead(): AppResult<Unit> = withAuthorizedSession { bearer, session ->
-        val resp = api.markAllNotificationsRead(bearer = bearer, userIdFilter = "eq.${session.userId}")
-        if (resp.isSuccessful) AppResult.Success(Unit)
-        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string()))
-    }
+    suspend fun markAllNotificationsRead(userId: String = requireUserId()): AppResult<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                val snap = db.collection("notifications")
+                    .whereEqualTo("userId", userId)
+                    .get()
+                    .await()
+                val unread = snap.documents.filter { it.getBoolean("read") != true }
+                if (unread.isNotEmpty()) {
+                    val batch = db.batch()
+                    unread.forEach { doc ->
+                        batch.update(doc.reference, mapOf("read" to true, "updatedAt" to FieldValue.serverTimestamp()))
+                    }
+                    batch.commit().await()
+                }
+                AppResult.Success(Unit)
+            } catch (e: Exception) {
+                FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, "notifications", auth)
+                AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.UPDATE))
+            }
+        }
 
-    suspend fun clearReadNotifications(): AppResult<Unit> = withAuthorizedSession { bearer, session ->
-        val resp = api.deleteReadNotifications(bearer = bearer, userIdFilter = "eq.${session.userId}")
-        if (resp.isSuccessful) AppResult.Success(Unit)
-        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rest/notifications"))
-    }
+    suspend fun clearReadNotifications(userId: String = requireUserId()): AppResult<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                val snap = db.collection("notifications")
+                    .whereEqualTo("userId", userId)
+                    .get()
+                    .await()
+                val readDocs = snap.documents.filter { it.getBoolean("read") == true }
+                if (readDocs.isNotEmpty()) {
+                    val batch = db.batch()
+                    readDocs.forEach { doc -> batch.delete(doc.reference) }
+                    batch.commit().await()
+                }
+                AppResult.Success(Unit)
+            } catch (e: Exception) {
+                FirestoreErrorHandler.handleFirestoreError(e, OperationType.DELETE, "notifications", auth)
+                AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.DELETE))
+            }
+        }
 
     suspend fun sendAdminNotification(
+        actor: UserProfile,
         title: String,
         message: String,
         targetScope: String,
         targetUserId: String? = null
-    ): AppResult<Int> = withAuthorizedSession { bearer, _ ->
-        val resp = api.invokeSendAdminNotificationRpc(
-            bearer = bearer,
-            body = SendAdminNotificationRpcRequest(
-                title = title.trim(),
-                message = message.trim(),
-                targetScope = targetScope.trim().uppercase(),
-                targetUserId = targetUserId
+    ): AppResult<Int> = withContext(Dispatchers.IO) {
+        if (!RbacPolicy.canAccessAdminPanel(actor)) {
+            return@withContext AppResult.Error("Acesso negado para envio de notificações administrativas.")
+        }
+        val cleanTitle = title.trim()
+        val cleanMessage = message.trim()
+        if (cleanTitle.isBlank() || cleanMessage.isBlank()) {
+            return@withContext AppResult.Error("Preencha título e mensagem da notificação.")
+        }
+        try {
+            val profilesSnap = db.collection("profiles").get().await()
+            val all = profilesSnap.documents.mapNotNull { FirestoreMappers.snapshotToProfile(it) }
+            val scope = targetScope.trim().uppercase(Locale.US)
+            val recipients = when (scope) {
+                "USER" -> all.filter { it.id == targetUserId }
+                "TECNICOS" -> all.filter {
+                    it.status == AccountStatus.APROVADO &&
+                        it.role in setOf(UserRole.TECNICO, UserRole.ADMINISTRADOR, UserRole.SUPERADMIN)
+                }
+                "USUARIOS" -> all.filter { it.status == AccountStatus.APROVADO && it.role == UserRole.USUARIO }
+                else -> all.filter { it.status == AccountStatus.APROVADO }
+            }
+            if (recipients.isEmpty()) return@withContext AppResult.Success(0)
+
+            recipients.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { dest ->
+                    val ref = db.collection("notifications").document()
+                    batch.set(
+                        ref,
+                        mapOf(
+                            "userId" to dest.id,
+                            "userEmail" to dest.email,
+                            "title" to cleanTitle.take(140),
+                            "message" to cleanMessage.take(600),
+                            "eventType" to "ADMIN_ANNOUNCEMENT",
+                            "read" to false,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+
+            appendAuditLog(
+                actor = actor,
+                action = "SEND_NOTIFICATION",
+                entityType = "notifications",
+                entityId = targetUserId,
+                details = "Envio administrativo ($scope) para ${recipients.size} usuário(s): $cleanTitle"
             )
-        )
-        if (resp.isSuccessful) {
-            AppResult.Success(resp.body()?.sentCount ?: 0)
-        } else {
-            AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rpc/send_admin_notification"))
+            AppResult.Success(recipients.size)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, "notifications", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.CREATE))
         }
     }
 
-    // --- ADMIN & AUDIT ---
-    suspend fun fetchAllProfiles(): AppResult<List<UserProfile>> = withAuthorizedSession { bearer, _ ->
-        val resp = api.getProfiles(bearer = bearer, order = "created_at.desc")
-        if (resp.isSuccessful) AppResult.Success(resp.body().orEmpty().map { it.toDomain() })
-        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rest/profiles"))
+    private suspend fun createNotificationInternal(
+        userId: String,
+        userEmail: String?,
+        title: String,
+        message: String,
+        eventType: String,
+        referenceId: String?
+    ) {
+        val payload = mutableMapOf<String, Any?>(
+            "userId" to userId,
+            "userEmail" to userEmail?.takeIf { it.isNotBlank() },
+            "title" to title.take(140),
+            "message" to message.take(600),
+            "eventType" to eventType,
+            "referenceId" to referenceId?.takeIf { it.isNotBlank() },
+            "read" to false,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        ).filterValues { it != null } as Map<String, Any>
+        db.collection("notifications").document().set(payload).await()
     }
 
-    suspend fun fetchAuditLogs(): AppResult<List<AuditLog>> = withAuthorizedSession { bearer, _ ->
-        val resp = api.getAuditLogs(bearer = bearer)
-        if (resp.isSuccessful) AppResult.Success(resp.body().orEmpty().map { it.toDomain() })
-        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rest/audit_logs"))
+    // --- ADMIN & AUDIT ---
+    suspend fun fetchAllProfiles(): AppResult<List<UserProfile>> = withContext(Dispatchers.IO) {
+        try {
+            val snap = db.collection("profiles").get().await()
+            val list = snap.documents.mapNotNull { FirestoreMappers.snapshotToProfile(it) }
+                .sortedByDescending { it.createdAt }
+            AppResult.Success(list)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.LIST, "profiles", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.LIST))
+        }
+    }
+
+    suspend fun fetchAuditLogs(): AppResult<List<AuditLog>> = withContext(Dispatchers.IO) {
+        try {
+            val snap = db.collection("audit_logs").get().await()
+            val list = snap.documents.mapNotNull { FirestoreMappers.snapshotToAuditLog(it) }
+                .sortedByDescending { it.createdAt }
+            AppResult.Success(list)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.LIST, "audit_logs", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.LIST))
+        }
     }
 
     suspend fun executeAdminAction(
+        actor: UserProfile,
         action: String,
         targetUserId: String,
         newRole: UserRole? = null,
         deviceId: String? = null,
         reason: String? = null
-    ): AppResult<Unit> = withAuthorizedSession { bearer, _ ->
-        val rpcResp = api.invokeAdminManageUserRpc(
-            bearer = bearer,
-            body = AdminManageUserRpcRequest(
-                action = action,
-                targetUserId = targetUserId,
-                newRole = newRole?.apiValue,
-                deviceId = deviceId,
-                reason = reason
-            )
-        )
-        if (rpcResp.isSuccessful) return@withAuthorizedSession AppResult.Success(Unit)
+    ): AppResult<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val targetSnap = db.collection("profiles").document(targetUserId).get().await()
+            val target = FirestoreMappers.snapshotToProfile(targetSnap)
+                ?: return@withContext AppResult.Error("Usuário alvo não encontrado.")
 
-        // Se a RPC ainda não existir (404), tenta a Edge Function caso tenha sido publicada
-        if (rpcResp.code() == 404) {
-            val fnResp = api.invokeAdminManageUser(
-                bearer = bearer,
-                body = AdminUserActionRequest(
-                    action = action,
-                    targetUserId = targetUserId,
-                    newRole = newRole?.apiValue,
-                    deviceId = deviceId,
-                    reason = reason
-                )
-            )
-            return@withAuthorizedSession if (fnResp.isSuccessful) {
-                AppResult.Success(Unit)
-            } else {
-                AppResult.Error(parseErrorMessage(fnResp.code(), fnResp.errorBody()?.string(), "functions/admin-manage-user"))
+            when (action.uppercase(Locale.US)) {
+                "REVOKE_DEVICE" -> {
+                    val devId = deviceId?.takeIf { it.isNotBlank() }
+                        ?: return@withContext AppResult.Error("Dispositivo inválido.")
+                    if (target.id != actor.id && !RbacPolicy.canManageUser(actor, target)) {
+                        return@withContext AppResult.Error("Sem permissão para revogar este dispositivo.")
+                    }
+                    db.collection("user_devices").document(devId).update(
+                        mapOf(
+                            "revoked" to true,
+                            "fcmToken" to FieldValue.delete(),
+                            "lastSeenAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                    appendAuditLog(actor, "REVOKE_DEVICE", "user_devices", devId, "Dispositivo revogado de ${target.email}")
+                    return@withContext AppResult.Success(Unit)
+                }
+                "DELETE_USER" -> {
+                    if (!RbacPolicy.canDeleteUser(actor, target)) {
+                        return@withContext AppResult.Error("Sem permissão para excluir ${target.fullName}.")
+                    }
+                    val batch = db.batch()
+                    batch.delete(db.collection("profiles").document(targetUserId))
+                    batch.delete(db.collection("staff").document(targetUserId))
+                    batch.delete(db.collection("admins").document(targetUserId))
+                    val devSnap = db.collection("user_devices").whereEqualTo("userId", targetUserId).get().await()
+                    devSnap.documents.forEach { batch.delete(it.reference) }
+                    val notifSnap = db.collection("notifications").whereEqualTo("userId", targetUserId).get().await()
+                    notifSnap.documents.forEach { batch.delete(it.reference) }
+                    batch.commit().await()
+                    appendAuditLog(
+                        actor,
+                        "DELETE_USER",
+                        "profiles",
+                        targetUserId,
+                        "Conta excluída (${target.email}). Motivo: ${reason ?: "Não especificado"}"
+                    )
+                    return@withContext AppResult.Success(Unit)
+                }
             }
+
+            if (!RbacPolicy.canManageUser(actor, target)) {
+                return@withContext AppResult.Error("Sem permissão para gerenciar ${target.fullName}.")
+            }
+
+            var updatedStatus = target.status
+            var updatedRole = target.role
+            var auditDetails = ""
+            var notifTitle = ""
+            var notifBody = ""
+
+            when (action.uppercase(Locale.US)) {
+                "APPROVE" -> {
+                    updatedStatus = AccountStatus.APROVADO
+                    auditDetails = "Cadastro aprovado para ${target.email}"
+                    notifTitle = "Cadastro aprovado"
+                    notifBody = "Sua conta no HELP DESK — 4º DSup foi aprovada pela STI."
+                }
+                "REJECT" -> {
+                    updatedStatus = AccountStatus.REJEITADO
+                    auditDetails = "Cadastro rejeitado para ${target.email}: ${reason ?: "Sem motivo"}"
+                    notifTitle = "Cadastro rejeitado"
+                    notifBody = reason ?: "Seu cadastro não foi aprovado pela administração STI."
+                }
+                "SUSPEND" -> {
+                    updatedStatus = AccountStatus.SUSPENSO
+                    auditDetails = "Conta suspensa para ${target.email}: ${reason ?: "Sem motivo"}"
+                    notifTitle = "Conta suspensa"
+                    notifBody = reason ?: "Seu acesso ao aplicativo foi suspenso temporariamente."
+                }
+                "REACTIVATE" -> {
+                    updatedStatus = AccountStatus.APROVADO
+                    auditDetails = "Conta reativada para ${target.email}"
+                    notifTitle = "Conta reativada"
+                    notifBody = "Seu acesso ao HELP DESK — 4º DSup foi reativado."
+                }
+                "CHANGE_ROLE" -> {
+                    val requestedRole = newRole
+                        ?: return@withContext AppResult.Error("Informe o novo perfil desejado.")
+                    if (!RbacPolicy.canAssignRole(actor, requestedRole)) {
+                        return@withContext AppResult.Error("Sem permissão para atribuir o perfil ${requestedRole.label}.")
+                    }
+                    updatedRole = requestedRole
+                    auditDetails = "Perfil alterado de ${target.role.label} para ${requestedRole.label} em ${target.email}"
+                    notifTitle = "Perfil atualizado"
+                    notifBody = "Seu perfil de acesso foi atualizado para ${requestedRole.label}."
+                }
+                else -> return@withContext AppResult.Error("Ação administrativa desconhecida: $action")
+            }
+
+            db.collection("profiles").document(targetUserId).update(
+                mapOf(
+                    "status" to updatedStatus.apiValue,
+                    "role" to updatedRole.apiValue,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            syncRoleRegistries(targetUserId, updatedRole, updatedStatus)
+            appendAuditLog(actor, action.uppercase(Locale.US), "profiles", targetUserId, auditDetails)
+            if (notifTitle.isNotBlank()) {
+                runCatching {
+                    createNotificationInternal(targetUserId, target.email, notifTitle, notifBody, "ADMIN_ACTION", targetUserId)
+                }
+            }
+            AppResult.Success(Unit)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "profiles/$targetUserId", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.WRITE))
         }
-        AppResult.Error(parseErrorMessage(rpcResp.code(), rpcResp.errorBody()?.string(), "rpc/admin_manage_user"))
     }
 
-    suspend fun updateUserRank(targetUserId: String, newRank: MilitaryRank): AppResult<Unit> =
-        withAuthorizedSession { bearer, _ ->
-            val resp = api.invokeAdminUpdateUserRankRpc(
-                bearer = bearer,
-                body = AdminUpdateUserRankRpcRequest(
-                    targetUserId = targetUserId,
-                    newRankCode = newRank.code
+    private suspend fun syncRoleRegistries(targetUserId: String, role: UserRole, status: AccountStatus) {
+        val batch = db.batch()
+        val staffRef = db.collection("staff").document(targetUserId)
+        val adminRef = db.collection("admins").document(targetUserId)
+        if (status == AccountStatus.APROVADO && isStaffRole(role)) {
+            batch.set(
+                staffRef,
+                mapOf(
+                    "userId" to targetUserId,
+                    "role" to role.apiValue,
+                    "operational" to (role != UserRole.CONSULTA),
+                    "grantedAt" to FieldValue.serverTimestamp()
                 )
             )
-            if (resp.isSuccessful) AppResult.Success(Unit)
-            else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rpc/admin_update_user_rank"))
+        } else {
+            batch.delete(staffRef)
         }
-
-    suspend fun manageSector(action: String, name: String? = null, sectorId: String? = null): AppResult<Unit> =
-        withAuthorizedSession { bearer, _ ->
-            val resp = api.invokeAdminManageSectorRpc(
-                bearer = bearer,
-                body = AdminManageSectorRpcRequest(action = action, name = name, sectorId = sectorId)
+        if (status == AccountStatus.APROVADO && isAdminRole(role)) {
+            batch.set(
+                adminRef,
+                mapOf(
+                    "userId" to targetUserId,
+                    "role" to role.apiValue,
+                    "grantedAt" to FieldValue.serverTimestamp()
+                )
             )
-            if (resp.isSuccessful) AppResult.Success(Unit)
-            else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rpc/admin_manage_sector"))
+        } else {
+            batch.delete(adminRef)
         }
+        batch.commit().await()
+    }
 
-    suspend fun toggleRankActive(rankCode: String, isActive: Boolean): AppResult<Unit> =
-        withAuthorizedSession { bearer, _ ->
-            val resp = api.invokeAdminToggleRankRpc(
-                bearer = bearer,
-                body = AdminToggleRankRpcRequest(rankCode = rankCode, isActive = isActive)
+    suspend fun updateUserRank(
+        actor: UserProfile,
+        targetUserId: String,
+        newRank: MilitaryRank
+    ): AppResult<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val snap = db.collection("profiles").document(targetUserId).get().await()
+            val target = FirestoreMappers.snapshotToProfile(snap)
+                ?: return@withContext AppResult.Error("Usuário não encontrado.")
+            if (!RbacPolicy.canManageUserRank(actor, target)) {
+                return@withContext AppResult.Error("Sem permissão para alterar a patente de ${target.fullName}.")
+            }
+            val newBond = if (newRank.isMilitary) EmploymentBond.MILITAR else target.bond
+            db.collection("profiles").document(targetUserId).update(
+                mapOf(
+                    "rankCode" to newRank.code,
+                    "bondType" to newBond.apiValue,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            appendAuditLog(
+                actor,
+                "UPDATE_RANK",
+                "profiles",
+                targetUserId,
+                "Patente de ${target.email} alterada para ${newRank.code}"
             )
-            if (resp.isSuccessful) AppResult.Success(Unit)
-            else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rpc/admin_toggle_rank"))
+            AppResult.Success(Unit)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, "profiles/$targetUserId", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.UPDATE))
         }
+    }
+
+    suspend fun manageSector(
+        actor: UserProfile,
+        action: String,
+        name: String? = null,
+        sectorId: String? = null
+    ): AppResult<Unit> = withContext(Dispatchers.IO) {
+        if (!RbacPolicy.canAccessAdminPanel(actor)) {
+            return@withContext AppResult.Error("Acesso restrito a administradores.")
+        }
+        try {
+            when (action.uppercase(Locale.US)) {
+                "ADD" -> {
+                    val clean = name?.trim().orEmpty()
+                    if (clean.length < 2) return@withContext AppResult.Error("Informe o nome do setor.")
+                    val docId = clean.uppercase(Locale.US)
+                        .replace(Regex("[^A-Z0-9]+"), "_")
+                        .trim('_')
+                        .take(64)
+                        .ifBlank { UUID.randomUUID().toString() }
+                    db.collection("sectors").document(docId).set(
+                        mapOf("name" to clean.take(80), "active" to true)
+                    ).await()
+                }
+                "TOGGLE" -> {
+                    val id = sectorId ?: return@withContext AppResult.Error("Setor inválido.")
+                    val ref = db.collection("sectors").document(id)
+                    val snap = ref.get().await()
+                    val currentActive = snap.getBoolean("active") ?: true
+                    ref.update("active", !currentActive).await()
+                }
+                "DELETE" -> {
+                    val id = sectorId ?: return@withContext AppResult.Error("Setor inválido.")
+                    db.collection("sectors").document(id).delete().await()
+                }
+            }
+            AppResult.Success(Unit)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "sectors", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.WRITE))
+        }
+    }
+
+    suspend fun toggleRankActive(
+        actor: UserProfile,
+        rank: RankCatalogItem,
+        isActive: Boolean
+    ): AppResult<Unit> = withContext(Dispatchers.IO) {
+        if (!RbacPolicy.canAccessAdminPanel(actor)) {
+            return@withContext AppResult.Error("Acesso restrito a administradores.")
+        }
+        val docId = rank.toMilitaryRank().name
+        try {
+            db.collection("military_ranks").document(docId).set(
+                mapOf(
+                    "code" to rank.code,
+                    "label" to rank.label,
+                    "shortTitle" to rank.shortTitle,
+                    "category" to rank.category,
+                    "rankLevel" to rank.rankLevel,
+                    "commandPriority" to rank.isCommandPriority,
+                    "active" to isActive
+                )
+            ).await()
+            AppResult.Success(Unit)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "military_ranks/$docId", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.WRITE))
+        }
+    }
 
     // --- APP UPDATES ---
     suspend fun fetchLatestAppRelease(): AppResult<AppRelease?> = withContext(Dispatchers.IO) {
-        if (!SupabaseConfig.isConfigured) return@withContext AppResult.Success(null)
-        safeApiCall {
-            val resp = api.getLatestAppReleases()
-            if (resp.isSuccessful) {
-                AppResult.Success(resp.body()?.firstOrNull()?.toDomain())
-            } else if (resp.code() == 404) {
-                AppResult.Success(null)
-            } else {
-                AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rest/app_releases"))
-            }
+        if (auth.currentUser == null) return@withContext AppResult.Success(null)
+        try {
+            val snap = db.collection("app_releases").get().await()
+            val latest = snap.documents
+                .mapNotNull { FirestoreMappers.snapshotToAppRelease(it) }
+                .maxByOrNull { it.versionCode }
+            AppResult.Success(latest)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.LIST, "app_releases", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.LIST))
         }
-    }
-
-    suspend fun uploadAppReleaseApk(
-        profile: UserProfile,
-        originalFileName: String,
-        bytes: ByteArray
-    ): AppResult<String> = withAuthorizedSession { bearer, _ ->
-        if (profile.role != UserRole.ADMINISTRADOR && profile.role != UserRole.SUPERADMIN) {
-            return@withAuthorizedSession AppResult.Error("Acesso negado: requer perfil Administrador ou Superadmin.")
-        }
-        if (bytes.isEmpty() || bytes.size > 104857600L) {
-            return@withAuthorizedSession AppResult.Error("O arquivo APK excede o limite de 100 MB.")
-        }
-        val cleanName = originalFileName.ifBlank { "helpdesk_update.apk" }.replace(" ", "_")
-        val objectPath = "v_${System.currentTimeMillis()}_$cleanName"
-        val uploadResp = api.uploadAppReleaseBinary(
-            bearer = bearer,
-            upsert = "true",
-            objectPath = objectPath,
-            body = bytes.toRequestBody("application/vnd.android.package-archive".toMediaTypeOrNull())
-        )
-        if (!uploadResp.isSuccessful) {
-            return@withAuthorizedSession AppResult.Error(parseErrorMessage(uploadResp.code(), uploadResp.errorBody()?.string(), "storage/app-releases"))
-        }
-        val supabaseUrl = SupabaseConfig.baseUrl.trimEnd('/')
-        val publicUrl = "$supabaseUrl/storage/v1/object/public/app-releases/$objectPath"
-        AppResult.Success(publicUrl)
     }
 
     suspend fun publishAppRelease(
+        actor: UserProfile,
         versionCode: Int,
         versionName: String,
         downloadUrl: String,
         releaseNotes: String,
-        isMandatory: Boolean
-    ): AppResult<Unit> = withAuthorizedSession { bearer, _ ->
-        val resp = api.invokeAdminPublishAppReleaseRpc(
-            bearer = bearer,
-            body = AdminPublishAppReleaseRpcRequest(
-                versionCode = versionCode,
-                versionName = versionName.trim(),
-                downloadUrl = downloadUrl.trim(),
-                releaseNotes = releaseNotes.trim(),
-                isMandatory = isMandatory
+        isMandatory: Boolean,
+        sha256Checksum: String? = null
+    ): AppResult<Unit> = withContext(Dispatchers.IO) {
+        if (!RbacPolicy.canAccessAdminPanel(actor)) {
+            return@withContext AppResult.Error("Apenas Administradores podem publicar atualizações.")
+        }
+        val cleanUrl = downloadUrl.trim()
+        if (!AppUpdatePolicy.isSafeDownloadUrl(cleanUrl)) {
+            return@withContext AppResult.Error("Informe um link HTTPS válido para o APK.")
+        }
+        val ref = db.collection("app_releases").document("v_$versionCode")
+        val payload = mutableMapOf<String, Any?>(
+            "versionCode" to versionCode,
+            "versionName" to versionName.trim(),
+            "downloadUrl" to cleanUrl,
+            "releaseNotes" to releaseNotes.trim().take(1000).ifBlank { null },
+            "mandatory" to isMandatory,
+            "sha256Checksum" to sha256Checksum?.trim()?.ifBlank { null },
+            "publishedAt" to FieldValue.serverTimestamp()
+        ).filterValues { it != null } as Map<String, Any>
+
+        try {
+            ref.set(payload).await()
+            appendAuditLog(
+                actor,
+                "PUBLISH_RELEASE",
+                "app_releases",
+                ref.id,
+                "Versão v$versionName (build $versionCode) publicada"
             )
-        )
-        if (resp.isSuccessful) AppResult.Success(Unit)
-        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rpc/admin_publish_app_release"))
+            AppResult.Success(Unit)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, "app_releases", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.CREATE))
+        }
     }
 
     suspend fun updateOwnProfile(
         fullName: String,
         warName: String,
         sector: String
-    ): AppResult<UserProfile> = withAuthorizedSession { bearer, session ->
+    ): AppResult<UserProfile> = withContext(Dispatchers.IO) {
+        val uid = runCatching { requireUserId() }.getOrNull()
+            ?: return@withContext AppResult.Error("Sessão expirada.", isSessionExpired = true)
         val cleanName = fullName.trim()
         val cleanWar = warName.trim()
         val cleanSector = sector.trim()
-
-        val rpcResp = api.invokeUpdateOwnProfileRpc(
-            bearer = bearer,
-            body = UpdateOwnProfileRpcRequest(
-                fullName = cleanName,
-                warName = cleanWar,
-                sector = cleanSector
-            )
-        )
-        if (rpcResp.isSuccessful) {
-            return@withAuthorizedSession fetchOwnProfile(session)
+        if (cleanName.length < 2) {
+            return@withContext AppResult.Error("Informe o nome completo com pelo menos 2 caracteres.")
         }
-        // Fallback seguro via PATCH caso a migration 007 ainda não tenha sido aplicada
-        if (rpcResp.code() == 404) {
-            val patchResp = api.patchOwnProfile(
-                bearer = bearer,
-                idFilter = "eq.${session.userId}",
-                patch = mapOf(
-                    "full_name" to cleanName,
-                    "war_name" to cleanWar,
+        try {
+            db.collection("profiles").document(uid).update(
+                mapOf(
+                    "fullName" to cleanName,
+                    "warName" to cleanWar,
                     "sector" to cleanSector,
-                    "updated_at" to nowIsoUtc()
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
-            )
-            if (patchResp.isSuccessful) {
-                val updated = patchResp.body()?.firstOrNull()?.toDomain()
-                if (updated != null) return@withAuthorizedSession AppResult.Success(updated)
-                return@withAuthorizedSession fetchOwnProfile(session)
-            }
-            return@withAuthorizedSession AppResult.Error(
-                parseErrorMessage(patchResp.code(), patchResp.errorBody()?.string(), "rest/profiles")
-            )
+            ).await()
+            fetchOwnProfile(uid)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, "profiles/$uid", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.UPDATE))
         }
-        AppResult.Error(parseErrorMessage(rpcResp.code(), rpcResp.errorBody()?.string(), "rpc/update_own_profile"))
     }
 
     // --- UNIFIED REALTIME CHAT OPERATIONS ---
-
-    suspend fun fetchChatRooms(): AppResult<List<ChatRoom>> = withAuthorizedSession { bearer, _ ->
-        val resp = api.getChatRooms(bearer = bearer)
-        if (resp.isSuccessful) {
-            AppResult.Success(resp.body().orEmpty().map { it.toDomain() })
-        } else if (resp.code() == 404) {
-            AppResult.Success(emptyList())
-        } else {
-            AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rest/chat_rooms"))
+    suspend fun fetchChatRooms(profile: UserProfile): AppResult<List<ChatRoom>> = withContext(Dispatchers.IO) {
+        try {
+            val snap = if (RbacPolicy.canViewAllTickets(profile)) {
+                db.collection("chat_rooms").get().await()
+            } else {
+                db.collection("chat_rooms").whereArrayContains("memberUids", profile.id).get().await()
+            }
+            val list = snap.documents.mapNotNull { FirestoreMappers.snapshotToChatRoom(it) }
+                .sortedByDescending { it.lastMessageAt.ifBlank { it.updatedAt } }
+            AppResult.Success(list)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.LIST, "chat_rooms", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.LIST))
         }
     }
 
-    suspend fun fetchChatRoomById(roomId: String): AppResult<ChatRoom?> = withAuthorizedSession { bearer, _ ->
-        val resp = api.getChatRooms(bearer = bearer, idFilter = "eq.$roomId")
-        if (resp.isSuccessful) {
-            AppResult.Success(resp.body()?.firstOrNull()?.toDomain())
-        } else if (resp.code() == 404) {
-            AppResult.Success(null)
-        } else {
-            AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rest/chat_rooms"))
+    suspend fun fetchChatRoomById(roomId: String): AppResult<ChatRoom?> = withContext(Dispatchers.IO) {
+        try {
+            val snap = db.collection("chat_rooms").document(roomId).get().await()
+            AppResult.Success(FirestoreMappers.snapshotToChatRoom(snap))
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.GET, "chat_rooms/$roomId", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.GET))
         }
     }
 
-    suspend fun ensureDefaultStiTeamRoom(profile: UserProfile): AppResult<ChatRoom> =
-        withAuthorizedSession { bearer, _ ->
-            if (profile.role !in setOf(UserRole.TECNICO, UserRole.ADMINISTRADOR, UserRole.SUPERADMIN)) {
-                return@withAuthorizedSession AppResult.Error("Acesso restrito à equipe técnica e administrativa.")
-            }
-            val listResp = api.getChatRooms(bearer = bearer)
-            if (listResp.isSuccessful) {
-                val existing = listResp.body().orEmpty()
-                    .map { it.toDomain() }
-                    .firstOrNull { it.channelType == ChatChannelType.STI_TEAM }
-                if (existing != null) {
-                    return@withAuthorizedSession AppResult.Success(existing)
-                }
-            }
-            runCatching { api.invokeEnsureDefaultStiTeamRoomRpc(bearer = bearer) }
-            val afterRpcResp = api.getChatRooms(bearer = bearer)
-            if (afterRpcResp.isSuccessful) {
-                val existingAfterRpc = afterRpcResp.body().orEmpty()
-                    .map { it.toDomain() }
-                    .firstOrNull { it.channelType == ChatChannelType.STI_TEAM }
-                if (existingAfterRpc != null) {
-                    return@withAuthorizedSession AppResult.Success(existingAfterRpc)
-                }
-            }
-            val fallbackResp = api.createChatRoom(
-                bearer = bearer,
-                body = CreateChatRoomDto(
-                    channelType = ChatChannelType.STI_TEAM.apiValue,
+    suspend fun ensureDefaultStiTeamRoom(profile: UserProfile): AppResult<ChatRoom> = withContext(Dispatchers.IO) {
+        if (profile.role !in setOf(UserRole.TECNICO, UserRole.ADMINISTRADOR, UserRole.SUPERADMIN)) {
+            return@withContext AppResult.Error("Acesso restrito à equipe técnica e administrativa.")
+        }
+        val fixedRoomId = "sti_team_default"
+        val ref = db.collection("chat_rooms").document(fixedRoomId)
+        try {
+            val snap = ref.get().await()
+            val existing = FirestoreMappers.snapshotToChatRoom(snap)
+            if (existing != null) return@withContext AppResult.Success(existing)
+
+            val payload = mapOf(
+                "ownerUid" to profile.id,
+                "ownerEmail" to profile.email,
+                "createdByName" to profile.displayName,
+                "channelType" to ChatChannelType.STI_TEAM.apiValue,
+                "title" to "Plantão Geral — Equipe STI",
+                "subtitle" to "Canal interno para coordenação de atendimentos e passagem de serviço",
+                "sector" to "STI — Tecnologia da Informação",
+                "status" to ChatRoomStatus.OPEN.apiValue,
+                "memberUids" to listOf(profile.id),
+                "messageCount" to 0,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            ref.set(payload).await()
+            val createdSnap = ref.get().await()
+            val created = FirestoreMappers.snapshotToChatRoom(createdSnap)
+                ?: ChatRoom(
+                    id = fixedRoomId,
+                    channelType = ChatChannelType.STI_TEAM,
                     title = "Plantão Geral — Equipe STI",
                     subtitle = "Canal interno para coordenação de atendimentos e passagem de serviço",
                     sector = "STI — Tecnologia da Informação",
                     createdBy = profile.id,
                     createdByName = profile.displayName,
-                    status = ChatRoomStatus.OPEN.apiValue
+                    status = ChatRoomStatus.OPEN
                 )
-            )
-            val created = fallbackResp.body()?.firstOrNull()?.toDomain()
-            if (fallbackResp.isSuccessful && created != null) {
-                AppResult.Success(created)
-            } else {
-                AppResult.Error(parseErrorMessage(fallbackResp.code(), fallbackResp.errorBody()?.string(), "rest/chat_rooms"))
-            }
+            AppResult.Success(created)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "chat_rooms/$fixedRoomId", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.WRITE))
         }
+    }
 
     suspend fun createChatRoom(
         profile: UserProfile,
         channelType: ChatChannelType,
         title: String,
         subtitle: String
-    ): AppResult<ChatRoom> = withAuthorizedSession { bearer, _ ->
+    ): AppResult<ChatRoom> = withContext(Dispatchers.IO) {
         val cleanTitle = title.trim()
         if (cleanTitle.length < 3) {
-            return@withAuthorizedSession AppResult.Error("Informe um assunto com pelo menos 3 caracteres.")
+            return@withContext AppResult.Error("Informe um assunto com pelo menos 3 caracteres.")
         }
-        val resp = api.createChatRoom(
-            bearer = bearer,
-            body = CreateChatRoomDto(
-                channelType = channelType.apiValue,
-                title = cleanTitle.take(100),
-                subtitle = subtitle.trim().take(180),
-                sector = profile.sector,
-                createdBy = profile.id,
-                createdByName = profile.displayName,
-                status = ChatRoomStatus.OPEN.apiValue
-            )
-        )
-        val created = resp.body()?.firstOrNull()?.toDomain()
-        if (resp.isSuccessful && created != null) AppResult.Success(created)
-        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rest/chat_rooms"))
-    }
+        val ref = db.collection("chat_rooms").document()
+        val payload = mutableMapOf<String, Any?>(
+            "ownerUid" to profile.id,
+            "ownerEmail" to profile.email,
+            "createdByName" to profile.displayName,
+            "channelType" to channelType.apiValue,
+            "title" to cleanTitle.take(120),
+            "subtitle" to subtitle.trim().take(180).ifBlank { null },
+            "sector" to profile.sector,
+            "status" to ChatRoomStatus.OPEN.apiValue,
+            "memberUids" to listOf(profile.id),
+            "messageCount" to 0,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        ).filterValues { it != null } as Map<String, Any>
 
-    suspend fun updateChatRoomStatus(
-        roomId: String,
-        status: ChatRoomStatus
-    ): AppResult<ChatRoom> = withAuthorizedSession { bearer, _ ->
-        val patch = mapOf<String, Any?>(
-            "status" to status.apiValue,
-            "updated_at" to nowIsoUtc()
-        )
-        val resp = api.updateChatRoom(bearer = bearer, idFilter = "eq.$roomId", patch = patch)
-        val updated = resp.body()?.firstOrNull()?.toDomain()
-        if (resp.isSuccessful && updated != null) AppResult.Success(updated)
-        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rest/chat_rooms"))
-    }
-
-    suspend fun assignChatRoomStaff(
-        roomId: String,
-        staff: UserProfile
-    ): AppResult<ChatRoom> = withAuthorizedSession { bearer, _ ->
-        val patch = mapOf<String, Any?>(
-            "assigned_staff_id" to staff.id,
-            "assigned_staff_name" to staff.displayName,
-            "updated_at" to nowIsoUtc()
-        )
-        val resp = api.updateChatRoom(bearer = bearer, idFilter = "eq.$roomId", patch = patch)
-        val updated = resp.body()?.firstOrNull()?.toDomain()
-        if (resp.isSuccessful && updated != null) AppResult.Success(updated)
-        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rest/chat_rooms"))
-    }
-
-    suspend fun fetchChatMessages(roomId: String): AppResult<List<ChatMessage>> = withAuthorizedSession { bearer, _ ->
-        val resp = api.getChatMessages(bearer = bearer, roomIdFilter = "eq.$roomId")
-        if (resp.isSuccessful) {
-            AppResult.Success(resp.body().orEmpty().map { it.toDomain() })
-        } else {
-            AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rest/chat_messages"))
+        try {
+            ref.set(payload).await()
+            val created = FirestoreMappers.snapshotToChatRoom(ref.get().await())
+                ?: ChatRoom(
+                    id = ref.id,
+                    channelType = channelType,
+                    title = cleanTitle.take(120),
+                    subtitle = subtitle.trim().take(180),
+                    sector = profile.sector,
+                    createdBy = profile.id,
+                    createdByName = profile.displayName,
+                    status = ChatRoomStatus.OPEN,
+                    createdAt = FirestoreTime.nowIsoUtc(),
+                    updatedAt = FirestoreTime.nowIsoUtc()
+                )
+            AppResult.Success(created)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, "chat_rooms", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.CREATE))
         }
     }
+
+    suspend fun updateChatRoomStatus(roomId: String, status: ChatRoomStatus): AppResult<ChatRoom> =
+        withContext(Dispatchers.IO) {
+            val ref = db.collection("chat_rooms").document(roomId)
+            try {
+                ref.update(
+                    mapOf(
+                        "status" to status.apiValue,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                val updated = FirestoreMappers.snapshotToChatRoom(ref.get().await())
+                    ?: return@withContext AppResult.Error("Sala de chat não encontrada.")
+                AppResult.Success(updated)
+            } catch (e: Exception) {
+                FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, "chat_rooms/$roomId", auth)
+                AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.UPDATE))
+            }
+        }
+
+    suspend fun assignChatRoomStaff(roomId: String, staff: UserProfile): AppResult<ChatRoom> =
+        withContext(Dispatchers.IO) {
+            val ref = db.collection("chat_rooms").document(roomId)
+            try {
+                val roomSnap = ref.get().await()
+                val members = (roomSnap.get("memberUids") as? List<*>)
+                    ?.filterIsInstance<String>()
+                    .orEmpty()
+                val updatedMembers = (members + staff.id).distinct().take(20)
+                ref.update(
+                    mapOf(
+                        "assignedStaffId" to staff.id,
+                        "assignedStaffName" to staff.displayName,
+                        "memberUids" to updatedMembers,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                val updated = FirestoreMappers.snapshotToChatRoom(ref.get().await())
+                    ?: return@withContext AppResult.Error("Sala de chat não encontrada.")
+                AppResult.Success(updated)
+            } catch (e: Exception) {
+                FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, "chat_rooms/$roomId", auth)
+                AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.UPDATE))
+            }
+        }
+
+    suspend fun fetchChatMessages(roomId: String, profile: UserProfile): AppResult<List<ChatMessage>> =
+        withContext(Dispatchers.IO) {
+            try {
+                val base = db.collection("chat_rooms").document(roomId).collection("messages")
+                val snap = if (RbacPolicy.canViewAllTickets(profile)) {
+                    base.get().await()
+                } else {
+                    base.whereArrayContains("memberUids", profile.id).get().await()
+                }
+                val list = snap.documents
+                    .mapNotNull { FirestoreMappers.snapshotToChatMessage(it) }
+                    .filter { !it.isInternal || RbacPolicy.canAttendTickets(profile) }
+                    .sortedBy { it.createdAt }
+                AppResult.Success(list)
+            } catch (e: Exception) {
+                FirestoreErrorHandler.handleFirestoreError(e, OperationType.LIST, "chat_rooms/$roomId/messages", auth)
+                AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.LIST))
+            }
+        }
 
     suspend fun sendChatMessage(
         profile: UserProfile,
         roomId: String,
         content: String,
         isInternal: Boolean = false
-    ): AppResult<ChatMessage> = withAuthorizedSession { bearer, _ ->
+    ): AppResult<ChatMessage> = withContext(Dispatchers.IO) {
         val cleanContent = content.trim()
         if (cleanContent.isBlank()) {
-            return@withAuthorizedSession AppResult.Error("Digite uma mensagem para enviar.")
+            return@withContext AppResult.Error("Digite uma mensagem para enviar.")
         }
-        val resp = api.sendChatMessage(
-            bearer = bearer,
-            body = CreateChatMessageDto(
-                roomId = roomId,
-                senderId = profile.id,
-                senderName = profile.displayName,
-                senderRole = profile.role.apiValue,
-                content = cleanContent.take(1500),
-                isInternal = isInternal
+        val roomRef = db.collection("chat_rooms").document(roomId)
+        val msgRef = roomRef.collection("messages").document()
+        try {
+            val roomSnap = roomRef.get().await()
+            val roomMembers = (roomSnap.get("memberUids") as? List<*>)
+                ?.filterIsInstance<String>()
+                .orEmpty()
+            val msgMembers = if (isInternal) {
+                listOf(profile.id)
+            } else {
+                (roomMembers + profile.id).distinct().take(20)
+            }
+
+            val batch = db.batch()
+            batch.set(
+                msgRef,
+                mapOf(
+                    "roomId" to roomId,
+                    "senderUid" to profile.id,
+                    "senderName" to profile.displayName,
+                    "senderRole" to profile.role.apiValue,
+                    "body" to cleanContent.take(1500),
+                    "internalNote" to isInternal,
+                    "memberUids" to msgMembers,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
             )
-        )
-        val created = resp.body()?.firstOrNull()?.toDomain()
-        if (resp.isSuccessful && created != null) AppResult.Success(created)
-        else AppResult.Error(parseErrorMessage(resp.code(), resp.errorBody()?.string(), "rest/chat_messages"))
+            if (!isInternal) {
+                val currentCount = (roomSnap.get("messageCount") as? Number)?.toInt() ?: 0
+                batch.update(
+                    roomRef,
+                    mapOf(
+                        "lastMessagePreview" to cleanContent.take(180),
+                        "lastMessageSender" to profile.displayName,
+                        "lastMessageAt" to FieldValue.serverTimestamp(),
+                        "messageCount" to currentCount + 1,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+
+            val created = FirestoreMappers.snapshotToChatMessage(msgRef.get().await())
+                ?: ChatMessage(
+                    id = msgRef.id,
+                    roomId = roomId,
+                    senderId = profile.id,
+                    senderName = profile.displayName,
+                    senderRole = profile.role,
+                    content = cleanContent.take(1500),
+                    isInternal = isInternal,
+                    createdAt = FirestoreTime.nowIsoUtc()
+                )
+            AppResult.Success(created)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, "chat_rooms/$roomId/messages", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.CREATE))
+        }
+    }
+
+    private suspend fun appendAuditLog(
+        actor: UserProfile,
+        action: String,
+        entityType: String,
+        entityId: String?,
+        details: String
+    ) {
+        val uid = auth.currentUser?.uid ?: actor.id
+        val payload = mutableMapOf<String, Any?>(
+            "actorId" to uid,
+            "actorEmail" to actor.email,
+            "action" to action,
+            "entityType" to entityType,
+            "entityId" to entityId?.takeIf { it.isNotBlank() },
+            "details" to details.take(1000),
+            "createdAt" to FieldValue.serverTimestamp()
+        ).filterValues { it != null } as Map<String, Any>
+        runCatching {
+            db.collection("audit_logs").document().set(payload).await()
+        }
     }
 
     fun computeDashboardMetrics(
@@ -1319,7 +2166,7 @@ class HelpDeskRepository(
         assets: List<Asset>,
         profiles: List<UserProfile>
     ): DashboardMetrics {
-        val nowIso = nowIsoUtc()
+        val nowIso = FirestoreTime.nowIsoUtc()
         val overdue = tickets.count { t ->
             !t.status.isClosedOrDone && !t.slaDeadline.isNullOrBlank() && t.slaDeadline < nowIso
         }
@@ -1338,9 +2185,10 @@ class HelpDeskRepository(
             overdueTickets = overdue,
             totalAssets = assets.size,
             assetsInMaintenance = assets.count { it.status == AssetStatus.EM_MANUTENCAO },
-            activeUsers = profiles.count { it.status.apiValue == "APROVADO" },
+            activeUsers = profiles.count { it.status == AccountStatus.APROVADO },
             availableTechnicians = profiles.count {
-                it.status.apiValue == "APROVADO" && it.role in setOf(UserRole.TECNICO, UserRole.ADMINISTRADOR, UserRole.SUPERADMIN)
+                it.status == AccountStatus.APROVADO &&
+                    it.role in setOf(UserRole.TECNICO, UserRole.ADMINISTRADOR, UserRole.SUPERADMIN)
             },
             byCategory = tickets.groupingBy { it.category.label }.eachCount(),
             byPriority = tickets.groupingBy { it.priority.label }.eachCount(),
@@ -1352,133 +2200,7 @@ class HelpDeskRepository(
         )
     }
 
-    private sealed interface SessionRefreshOutcome {
-        data class Valid(val session: AuthSession) : SessionRefreshOutcome
-        data class TransientFailure(val message: String) : SessionRefreshOutcome
-        data class InvalidSession(val message: String) : SessionRefreshOutcome
-    }
-
-    private suspend fun <T> withAuthorizedSession(
-        block: suspend (bearer: String, session: AuthSession) -> AppResult<T>
-    ): AppResult<T> = withContext(Dispatchers.IO) {
-        if (!isBackendConfigured()) {
-            return@withContext AppResult.Error("Supabase ainda não configurado.")
-        }
-        val saved = sessionStore.readSession()
-            ?: return@withContext AppResult.Error("Sessão expirada. Faça login novamente.", isSessionExpired = true)
-
-        val valid = when (val outcome = ensureValidSession(saved)) {
-            is SessionRefreshOutcome.Valid -> outcome.session
-            is SessionRefreshOutcome.TransientFailure -> {
-                return@withContext AppResult.Error(outcome.message, isSessionExpired = false)
-            }
-            is SessionRefreshOutcome.InvalidSession -> {
-                sessionStore.clearSession()
-                return@withContext AppResult.Error(outcome.message, isSessionExpired = true)
-            }
-        }
-
-        val firstAttempt = safeApiCall { block("Bearer ${valid.accessToken}", valid) }
-        if (firstAttempt is AppResult.Error && firstAttempt.isSessionExpired) {
-            return@withContext when (val retryOutcome = ensureValidSession(valid, forceRefresh = true)) {
-                is SessionRefreshOutcome.Valid -> {
-                    safeApiCall { block("Bearer ${retryOutcome.session.accessToken}", retryOutcome.session) }
-                }
-                is SessionRefreshOutcome.TransientFailure -> {
-                    AppResult.Error(retryOutcome.message, isSessionExpired = false)
-                }
-                is SessionRefreshOutcome.InvalidSession -> {
-                    sessionStore.clearSession()
-                    AppResult.Error(retryOutcome.message, isSessionExpired = true)
-                }
-            }
-        }
-        firstAttempt
-    }
-
-    private suspend fun ensureValidSession(
-        session: AuthSession,
-        forceRefresh: Boolean = false
-    ): SessionRefreshOutcome {
-        val nowSec = System.currentTimeMillis() / 1000L
-        if (!forceRefresh && session.expiresAtEpochSec > nowSec + PROACTIVE_REFRESH_MARGIN_SEC) {
-            return SessionRefreshOutcome.Valid(session)
-        }
-
-        return sessionRefreshMutex.withLock {
-            val latest = sessionStore.readSession() ?: session
-            val currentSec = System.currentTimeMillis() / 1000L
-            val alreadyRotated = latest.accessToken != session.accessToken &&
-                latest.expiresAtEpochSec > currentSec + 60L
-            if (alreadyRotated || (!forceRefresh && latest.expiresAtEpochSec > currentSec + PROACTIVE_REFRESH_MARGIN_SEC)) {
-                return@withLock SessionRefreshOutcome.Valid(latest)
-            }
-
-            try {
-                val resp = api.refreshToken(RefreshTokenRequest(latest.refreshToken))
-                if (resp.isSuccessful) {
-                    val body = resp.body()
-                    val access = body?.accessToken
-                    if (access.isNullOrBlank()) {
-                        return@withLock SessionRefreshOutcome.TransientFailure(
-                            "Resposta de renovação incompleta do servidor. Tentaremos novamente."
-                        )
-                    }
-                    val refresh = body.refreshToken?.takeIf { it.isNotBlank() } ?: latest.refreshToken
-                    val expiresAt = body.expiresAt ?: (currentSec + (body.expiresIn ?: 3600L))
-                    val renewed = latest.copy(
-                        accessToken = access,
-                        refreshToken = refresh,
-                        expiresAtEpochSec = expiresAt
-                    )
-                    sessionStore.saveSession(renewed)
-                    SessionRefreshOutcome.Valid(renewed)
-                } else if (resp.code() in setOf(400, 401, 403)) {
-                    SessionRefreshOutcome.InvalidSession("Sessão expirada ou revogada. Faça login novamente.")
-                } else {
-                    SessionRefreshOutcome.TransientFailure(
-                        "Servidor temporariamente indisponível ao renovar sessão (HTTP ${resp.code()})."
-                    )
-                }
-            } catch (_: SocketTimeoutException) {
-                SessionRefreshOutcome.TransientFailure("Tempo limite ao renovar sessão. Mantendo conta conectada.")
-            } catch (_: UnknownHostException) {
-                SessionRefreshOutcome.TransientFailure("Sem conexão com o servidor para renovar sessão.")
-            } catch (_: IOException) {
-                SessionRefreshOutcome.TransientFailure("Falha momentânea de rede ao renovar sessão.")
-            } catch (e: Exception) {
-                SessionRefreshOutcome.TransientFailure(
-                    "Erro momentâneo ao renovar sessão: ${e.localizedMessage ?: "tente novamente."}"
-                )
-            }
-        }
-    }
-
-    private suspend fun <T> safeApiCall(block: suspend () -> AppResult<T>): AppResult<T> {
-        return try {
-            block()
-        } catch (_: SocketTimeoutException) {
-            AppResult.Error("Tempo limite excedido ao comunicar com o Supabase. Verifique a rede e tente novamente.")
-        } catch (_: UnknownHostException) {
-            AppResult.Error("Não foi possível alcançar o servidor Supabase. Verifique sua conexão ou política de rede.")
-        } catch (_: IOException) {
-            AppResult.Error("Falha de comunicação de rede. Nenhuma alteração foi confirmada.")
-        } catch (e: Exception) {
-            AppResult.Error("Erro inesperado: ${e.localizedMessage ?: "tente novamente."}")
-        }
-    }
-
-    private fun parseErrorMessage(code: Int, rawBody: String?, endpoint: String? = null): String =
-        SupabaseErrorParser.parse(code, rawBody, endpoint)
-
-    private fun nowIsoUtc(): String {
-        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
-        sdf.timeZone = TimeZone.getTimeZone("UTC")
-        return sdf.format(Date())
-    }
-
     companion object {
-        private const val PROACTIVE_REFRESH_MARGIN_SEC = 300L
-        private val sessionRefreshMutex = Mutex()
+        const val BOOTSTRAP_SUPERADMIN_EMAIL = "anderbloxbr@gmail.com"
     }
 }

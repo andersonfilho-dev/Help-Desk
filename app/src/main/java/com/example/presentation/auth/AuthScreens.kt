@@ -22,40 +22,25 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Devices
-import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.HourglassTop
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,22 +53,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
 import com.example.core.designsystem.ConnectivityBanner
+import com.example.core.designsystem.FirebaseAuthInfoCard
 import com.example.core.designsystem.IconBadge
 import com.example.core.designsystem.InlineErrorBanner
 import com.example.core.designsystem.InlineInfoBanner
 import com.example.core.designsystem.StatusPill
-import com.example.core.designsystem.SupabaseNotConfiguredCard
 import com.example.core.designsystem.accountStatusColor
+import com.example.core.firebase.GoogleSignInButton
 import com.example.core.network.RealtimeStatus
-import com.example.core.network.SupabaseConfig
 import com.example.domain.model.AccountStatus
 import com.example.domain.model.DeviceMetadata
 import com.example.domain.model.UserProfile
@@ -99,26 +81,12 @@ fun LoginScreen(
     isLoading: Boolean,
     isOnline: Boolean,
     rememberUser: Boolean = true,
-    rememberedEmail: String = "",
     errorMessage: String?,
     infoMessage: String?,
     onRememberUserChange: (Boolean) -> Unit = {},
-    onSignIn: (String, String, Boolean) -> Unit,
-    onRecoverPassword: (String) -> Unit,
-    onNavigateToRegister: () -> Unit,
+    onGoogleSignIn: (Boolean) -> Unit,
     onClearMessages: () -> Unit
 ) {
-    var email by remember { mutableStateOf(rememberedEmail) }
-    var password by remember { mutableStateOf("") }
-    var showPassword by remember { mutableStateOf(false) }
-    var showRecoverDialog by remember { mutableStateOf(false) }
-    var recoverEmail by remember { mutableStateOf("") }
-
-    LaunchedEffect(rememberedEmail) {
-        if (email.isBlank() && rememberedEmail.isNotBlank()) {
-            email = rememberedEmail
-        }
-    }
 
     Column(
         modifier = Modifier
@@ -245,15 +213,13 @@ fun LoginScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Acesso autenticado • Protegido por RLS",
+                            text = "Acesso com conta Google • Firebase Security Rules",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
-                    if (!SupabaseConfig.isConfigured) {
-                        SupabaseNotConfiguredCard()
-                    }
+                    FirebaseAuthInfoCard()
 
                     if (!errorMessage.isNullOrBlank()) {
                         InlineErrorBanner(message = errorMessage)
@@ -262,46 +228,6 @@ fun LoginScreen(
                     if (!infoMessage.isNullOrBlank()) {
                         InlineInfoBanner(message = infoMessage)
                     }
-
-                    OutlinedTextField(
-                        value = email,
-                        onValueChange = {
-                            email = it
-                            onClearMessages()
-                        },
-                        label = { Text("E-mail institucional") },
-                        leadingIcon = { Icon(Icons.Filled.Email, contentDescription = null) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("login_email_input")
-                    )
-
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = {
-                            password = it
-                            onClearMessages()
-                        },
-                        label = { Text("Senha") },
-                        leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
-                        trailingIcon = {
-                            IconButton(onClick = { showPassword = !showPassword }) {
-                                Icon(
-                                    imageVector = if (showPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                    contentDescription = if (showPassword) "Ocultar senha" else "Mostrar senha"
-                                )
-                            }
-                        },
-                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("login_password_input")
-                    )
 
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -348,7 +274,7 @@ fun LoginScreen(
                                 )
                                 Text(
                                     text = if (rememberUser) {
-                                        "Manter minha conta conectada neste aparelho"
+                                        "Manter minha conta Google conectada neste aparelho"
                                     } else {
                                         "Pedir login novamente ao fechar o aplicativo"
                                     },
@@ -359,51 +285,22 @@ fun LoginScreen(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        TextButton(
-                            onClick = {
-                                recoverEmail = email
-                                showRecoverDialog = true
-                            },
-                            modifier = Modifier.testTag("recover_password_button")
-                        ) {
-                            Text("Esqueci minha senha")
+                    GoogleSignInButton(
+                        isLoading = isLoading,
+                        enabled = isOnline,
+                        onClick = {
+                            onClearMessages()
+                            onGoogleSignIn(rememberUser)
                         }
-                    }
+                    )
 
-                    Button(
-                        onClick = { onSignIn(email, password, rememberUser) },
-                        enabled = !isLoading && email.isNotBlank() && password.length >= 6 && SupabaseConfig.isConfigured && isOnline,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("login_submit_button"),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        if (isLoading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                strokeWidth = 2.5.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                        } else {
-                            Text("Acessar Help Desk", style = MaterialTheme.typography.titleSmall)
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = onNavigateToRegister,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("go_to_register_button"),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Text("Solicitar Cadastro de Conta", fontWeight = FontWeight.SemiBold)
-                    }
+                    Text(
+                        text = "Primeiro acesso? Ao entrar com sua conta Google, preencha sua identificação funcional para aprovação da STI. Contas migradas são vinculadas automaticamente pelo mesmo e-mail.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
 
@@ -423,44 +320,6 @@ fun LoginScreen(
                     .padding(vertical = 6.dp)
             )
         }
-    }
-
-    if (showRecoverDialog) {
-        AlertDialog(
-            onDismissRequest = { showRecoverDialog = false },
-            title = { Text("Recuperar senha") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Informe seu e-mail cadastrado para receber o link seguro de redefinição via Supabase Auth.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    OutlinedTextField(
-                        value = recoverEmail,
-                        onValueChange = { recoverEmail = it },
-                        label = { Text("E-mail") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onRecoverPassword(recoverEmail)
-                        showRecoverDialog = false
-                    },
-                    enabled = recoverEmail.contains("@") && SupabaseConfig.isConfigured
-                ) {
-                    Text("Enviar link")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRecoverDialog = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
-        )
     }
 }
 

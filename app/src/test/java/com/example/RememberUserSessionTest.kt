@@ -15,16 +15,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
-import com.example.core.security.DeviceIdentifierProvider
 import com.example.core.security.SecureSessionStore
 import com.example.core.security.SessionCipher
-import com.example.data.remote.AuthResponseDto
-import com.example.data.remote.AuthUserDto
-import com.example.data.remote.ProfileDto
-import com.example.data.remote.RefreshTokenRequest
-import com.example.data.remote.SupabaseApiService
-import com.example.data.repository.AppResult
-import com.example.data.repository.HelpDeskRepository
 import com.example.domain.model.AccountStatus
 import com.example.domain.model.AuthSession
 import com.example.domain.model.EmploymentBond
@@ -36,27 +28,17 @@ import com.example.presentation.HelpDeskUiState
 import com.example.presentation.auth.LoginScreen
 import com.example.presentation.profile.ProfileScreen
 import com.example.ui.theme.HelpDeskTheme
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import retrofit2.Response
-import java.io.IOException
-import java.lang.reflect.Proxy
-import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.spec.GCMParameterSpec
@@ -85,8 +67,8 @@ class RememberUserSessionTest {
     )
 
     private val sampleSession = AuthSession(
-        accessToken = "jwt-access-initial",
-        refreshToken = "refresh-token-initial",
+        accessToken = "firebase-id-token-initial",
+        refreshToken = sampleProfile.id,
         userId = sampleProfile.id,
         email = sampleProfile.email,
         expiresAtEpochSec = (System.currentTimeMillis() / 1000L) + 3600L
@@ -110,7 +92,6 @@ class RememberUserSessionTest {
         store.saveSession(sampleSession, rememberUserOverride = true)
         store.saveCachedProfile(sampleProfile, rememberUserOverride = true)
 
-        // Simula o fechamento completo do app (limpa apenas memória)
         SecureSessionStore.clearProcessMemoryCache()
 
         val restoredSession = store.readSession()
@@ -129,11 +110,9 @@ class RememberUserSessionTest {
         store.saveSession(sampleSession, rememberUserOverride = false)
         store.saveCachedProfile(sampleProfile, rememberUserOverride = false)
 
-        // Durante o uso atual do app, a sessão em memória continua válida
         assertNotNull(store.readSession())
         assertFalse(store.isRememberUserEnabled())
 
-        // Simula fechamento do app
         SecureSessionStore.clearProcessMemoryCache()
 
         assertNull(store.readSession())
@@ -147,111 +126,21 @@ class RememberUserSessionTest {
         store.saveSession(sampleSession, rememberUserOverride = false)
         store.saveCachedProfile(sampleProfile, rememberUserOverride = false)
 
-        // Ativar "Lembrar usuário" no perfil deve gravar imediatamente a sessão atual em disco
         store.setRememberUser(true)
         SecureSessionStore.clearProcessMemoryCache()
         assertNotNull(store.readSession())
         assertNotNull(store.readCachedProfile())
 
-        // Desativar "Lembrar usuário" no perfil deve apagar os tokens do disco sem derrubar a sessão atual em memória
         store.setRememberUser(false)
-        assertNotNull(store.readSession()) // ainda logado nesta execução
-        SecureSessionStore.clearProcessMemoryCache()
-        assertNull(store.readSession()) // após fechar o app, pede login
-    }
-
-    @Test
-    fun `concurrent token refresh is serialized by mutex and avoids double spend logout`() = runBlocking {
-        val refreshCalls = AtomicInteger(0)
-        val expiredSession = sampleSession.copy(
-            expiresAtEpochSec = (System.currentTimeMillis() / 1000L) - 60L
-        )
-        val store = SecureSessionStore(context, testCipher)
-        store.saveSession(expiredSession, rememberUserOverride = true)
-
-        val fakeApi = createFakeSupabaseApi(
-            onRefreshToken = { req ->
-                val count = refreshCalls.incrementAndGet()
-                delay(40)
-                if (count == 1 && req.refreshToken == expiredSession.refreshToken) {
-                    Response.success(
-                        AuthResponseDto(
-                            accessToken = "jwt-access-rotated",
-                            refreshToken = "refresh-token-rotated",
-                            expiresIn = 3600L,
-                            expiresAt = (System.currentTimeMillis() / 1000L) + 3600L,
-                            user = AuthUserDto(id = sampleProfile.id, email = sampleProfile.email)
-                        )
-                    )
-                } else {
-                    Response.error(400, """{"error":"invalid_grant"}""".toResponseBody("application/json".toMediaType()))
-                }
-            }
-        )
-
-        val repo = HelpDeskRepository(fakeApi, store, DeviceIdentifierProvider(store), isBackendConfigured = { true })
-        val results = listOf(
-            async { repo.keepSessionAlive() },
-            async { repo.keepSessionAlive() },
-            async { repo.keepSessionAlive() }
-        ).awaitAll()
-
-        assertEquals(1, refreshCalls.get())
-        results.forEach { res ->
-            assertTrue("Expected success on concurrent refresh, got $res", res is AppResult.Success)
-            assertEquals("jwt-access-rotated", (res as AppResult.Success).data?.accessToken)
-        }
-    }
-
-    @Test
-    fun `transient network failure during refresh preserves session and restores cached profile offline`() = runBlocking {
-        val expiredSession = sampleSession.copy(
-            expiresAtEpochSec = (System.currentTimeMillis() / 1000L) - 120L
-        )
-        val store = SecureSessionStore(context, testCipher)
-        store.saveSession(expiredSession, rememberUserOverride = true)
-        store.saveCachedProfile(sampleProfile, rememberUserOverride = true)
-
-        val fakeApi = createFakeSupabaseApi(
-            onRefreshToken = { throw IOException("Sem sinal temporário") }
-        )
-
-        val repo = HelpDeskRepository(fakeApi, store, DeviceIdentifierProvider(store), isBackendConfigured = { true })
-        val restored = repo.restoreSessionAndProfile()
-
-        assertTrue("Expected offline cached restoration, got $restored", restored is AppResult.Success)
-        val pair = (restored as AppResult.Success).data
-        assertNotNull(pair)
-        assertEquals(sampleProfile.id, pair?.second?.id)
-        // A sessão persistida NÃO deve ter sido apagada por falha momentânea de rede
         assertNotNull(store.readSession())
-    }
-
-    @Test
-    fun `server invalid_grant revokes session cleanly`() = runBlocking {
-        val expiredSession = sampleSession.copy(
-            expiresAtEpochSec = (System.currentTimeMillis() / 1000L) - 120L
-        )
-        val store = SecureSessionStore(context, testCipher)
-        store.saveSession(expiredSession, rememberUserOverride = true)
-        store.saveCachedProfile(sampleProfile, rememberUserOverride = true)
-
-        val fakeApi = createFakeSupabaseApi(
-            onRefreshToken = {
-                Response.error(400, """{"error":"invalid_grant"}""".toResponseBody("application/json".toMediaType()))
-            }
-        )
-
-        val repo = HelpDeskRepository(fakeApi, store, DeviceIdentifierProvider(store), isBackendConfigured = { true })
-        val result = repo.restoreSessionAndProfile()
-
-        assertTrue(result is AppResult.Error && result.isSessionExpired)
+        SecureSessionStore.clearProcessMemoryCache()
         assertNull(store.readSession())
     }
 
     @Test
-    fun `login screen renders and toggles remember user option`() {
+    fun `login screen renders Google Sign-In and toggles remember user option`() {
         var rememberState by mutableStateOf(true)
+        var signInClickedWithRemember: Boolean? = null
 
         composeRule.setContent {
             HelpDeskTheme(darkTheme = true) {
@@ -259,13 +148,10 @@ class RememberUserSessionTest {
                     isLoading = false,
                     isOnline = true,
                     rememberUser = rememberState,
-                    rememberedEmail = sampleProfile.email,
                     errorMessage = null,
                     infoMessage = null,
                     onRememberUserChange = { rememberState = it },
-                    onSignIn = { _, _, _ -> },
-                    onRecoverPassword = {},
-                    onNavigateToRegister = {},
+                    onGoogleSignIn = { signInClickedWithRemember = it },
                     onClearMessages = {}
                 )
             }
@@ -281,6 +167,12 @@ class RememberUserSessionTest {
         composeRule.waitForIdle()
         assertFalse(rememberState)
         composeRule.onNodeWithTag("login_remember_user_checkbox").assertIsOff()
+
+        composeRule.onNodeWithTag("google_sign_in_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals(false, signInClickedWithRemember)
     }
 
     @Test
@@ -302,7 +194,6 @@ class RememberUserSessionTest {
                     onEnterUpdateMode = {},
                     onCheckAppUpdate = {},
                     onUpdateProfile = { _, _, _, _ -> },
-                    onChangePassword = { _, _ -> },
                     onRevokeDevice = {},
                     onLogout = {}
                 )
@@ -320,25 +211,6 @@ class RememberUserSessionTest {
         composeRule.waitForIdle()
         assertFalse(rememberState)
         composeRule.onNodeWithTag("profile_remember_user_switch").assertIsOff()
-    }
-
-    private fun createFakeSupabaseApi(
-        onRefreshToken: suspend (RefreshTokenRequest) -> Response<AuthResponseDto>,
-        onGetProfiles: suspend () -> Response<List<ProfileDto>> = { Response.success(emptyList()) }
-    ): SupabaseApiService {
-        return Proxy.newProxyInstance(
-            SupabaseApiService::class.java.classLoader,
-            arrayOf(SupabaseApiService::class.java)
-        ) { _, method, args ->
-            when (method.name) {
-                "refreshToken" -> {
-                    val req = args[0] as RefreshTokenRequest
-                    runBlocking { onRefreshToken(req) }
-                }
-                "getProfiles" -> runBlocking { onGetProfiles() }
-                else -> Response.success(Unit)
-            }
-        } as SupabaseApiService
     }
 
     private class InMemoryAesGcmCipher : SessionCipher {

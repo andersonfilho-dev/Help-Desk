@@ -1,8 +1,5 @@
 package com.example.presentation.admin
 
-import android.provider.OpenableColumns
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,12 +13,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.Publish
@@ -45,13 +40,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
-import com.example.core.designsystem.StatusPill
 import com.example.domain.model.AppRelease
 import com.example.domain.model.AppUpdatePolicy
 import com.example.domain.model.RankCatalogItem
@@ -77,19 +70,10 @@ fun AdminCatalogTab(
         downloadUrl: String,
         releaseNotes: String,
         isMandatory: Boolean,
+        sha256Checksum: String?,
         onSuccess: () -> Unit
-    ) -> Unit,
-    onUploadAndPublishAppRelease: (
-        fileName: String,
-        bytes: ByteArray,
-        versionCode: Int,
-        versionName: String,
-        releaseNotes: String,
-        isMandatory: Boolean,
-        onSuccess: () -> Unit
-    ) -> Unit = { _, _, _, _, _, _, _ -> }
+    ) -> Unit
 ) {
-    val context = LocalContext.current
     var newSectorName by remember { mutableStateOf("") }
     var showPublishForm by remember { mutableStateOf(false) }
     val suggestedNextBuild = remember(latestRelease) {
@@ -98,36 +82,9 @@ fun AdminCatalogTab(
     var versionCodeText by remember(suggestedNextBuild) { mutableStateOf(suggestedNextBuild.toString()) }
     var versionNameText by remember(suggestedNextBuild) { mutableStateOf("1.$suggestedNextBuild") }
     var downloadUrlText by remember { mutableStateOf("") }
+    var sha256ChecksumText by remember { mutableStateOf("") }
     var releaseNotesText by remember { mutableStateOf("") }
     var isMandatory by remember { mutableStateOf(false) }
-
-    var selectedApkName by remember { mutableStateOf<String?>(null) }
-    var selectedApkBytes by remember { mutableStateOf<ByteArray?>(null) }
-
-    val apkPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri ->
-        if (uri != null) {
-            runCatching {
-                val cursor = context.contentResolver.query(uri, null, null, null, null)
-                var name = "helpdesk_update.apk"
-                cursor?.use {
-                    val nameIndex = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (nameIndex >= 0 && it.moveToFirst()) {
-                        name = it.getString(nameIndex) ?: "helpdesk_update.apk"
-                    }
-                }
-                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: emptyArray<Byte>().toByteArray()
-                selectedApkName = name
-                selectedApkBytes = bytes
-                downloadUrlText = "storage://app-releases/$name"
-            }
-        }
-    }
-
-    val militaryRanks = remember(ranks) {
-        ranks.filter { it.toMilitaryRank().isMilitary }
-    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -181,30 +138,10 @@ fun AdminCatalogTab(
 
                     if (showPublishForm) {
                         Text(
-                            text = "Selecione o arquivo .apk do seu aparelho para envio automático ao Supabase Storage ou cole o link HTTPS externo.",
+                            text = "Informe o link HTTPS direto do APK institucional (ex.: Firebase App Distribution, GitHub Releases ou servidor interno HTTPS) e, opcionalmente, o checksum SHA-256.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedButton(
-                                onClick = { apkPicker.launch("*/*") },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("admin_select_apk_button")
-                            ) {
-                                Icon(Icons.Filled.AttachFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(selectedApkName ?: "Selecionar .apk", maxLines = 1)
-                            }
-                            if (selectedApkBytes != null) {
-                                StatusPill("Pronto", StatusResolved)
-                            }
-                        }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
@@ -230,12 +167,26 @@ fun AdminCatalogTab(
                         OutlinedTextField(
                             value = downloadUrlText,
                             onValueChange = { downloadUrlText = it.take(500) },
-                            label = { Text("Link ou Caminho do APK") },
-                            placeholder = { Text("https://... ou selecione o arquivo acima") },
+                            label = { Text("Link HTTPS do APK *") },
+                            placeholder = { Text("https://...") },
                             singleLine = true,
+                            isError = downloadUrlText.isNotBlank() && !AppUpdatePolicy.isSafeDownloadUrl(downloadUrlText),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("admin_release_url_input")
+                        )
+                        val cleanSha = sha256ChecksumText.trim()
+                        val shaValid = cleanSha.isEmpty() || (cleanSha.length == 64 && cleanSha.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' })
+                        OutlinedTextField(
+                            value = sha256ChecksumText,
+                            onValueChange = { sha256ChecksumText = it.filter { ch -> !ch.isWhitespace() }.take(64) },
+                            label = { Text("SHA-256 do APK (opcional)") },
+                            placeholder = { Text("64 caracteres hexadecimais") },
+                            singleLine = true,
+                            isError = !shaValid,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_release_sha256_input")
                         )
                         OutlinedTextField(
                             value = releaseNotesText,
@@ -262,39 +213,24 @@ fun AdminCatalogTab(
                         val canPublish = !isLoading &&
                             parsedCode > 0 &&
                             versionNameText.trim().isNotEmpty() &&
-                            (selectedApkBytes != null || AppUpdatePolicy.isSafeDownloadUrl(downloadUrlText))
+                            AppUpdatePolicy.isSafeDownloadUrl(downloadUrlText) &&
+                            shaValid
 
                         Button(
                             onClick = {
-                                if (selectedApkBytes != null && selectedApkName != null) {
-                                    onUploadAndPublishAppRelease(
-                                        selectedApkName!!,
-                                        selectedApkBytes!!,
-                                        parsedCode,
-                                        versionNameText.trim(),
-                                        releaseNotesText.trim(),
-                                        isMandatory
-                                    ) {
-                                        selectedApkName = null
-                                        selectedApkBytes = null
-                                        downloadUrlText = ""
-                                        releaseNotesText = ""
-                                        isMandatory = false
-                                        showPublishForm = false
-                                    }
-                                } else {
-                                    onPublishAppRelease(
-                                        parsedCode,
-                                        versionNameText.trim(),
-                                        downloadUrlText.trim(),
-                                        releaseNotesText.trim(),
-                                        isMandatory
-                                    ) {
-                                        downloadUrlText = ""
-                                        releaseNotesText = ""
-                                        isMandatory = false
-                                        showPublishForm = false
-                                    }
+                                onPublishAppRelease(
+                                    parsedCode,
+                                    versionNameText.trim(),
+                                    downloadUrlText.trim(),
+                                    releaseNotesText.trim(),
+                                    isMandatory,
+                                    cleanSha.lowercase().ifBlank { null }
+                                ) {
+                                    downloadUrlText = ""
+                                    sha256ChecksumText = ""
+                                    releaseNotesText = ""
+                                    isMandatory = false
+                                    showPublishForm = false
                                 }
                             },
                             enabled = canPublish,

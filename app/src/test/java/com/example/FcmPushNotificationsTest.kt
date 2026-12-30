@@ -10,9 +10,6 @@ import com.example.core.notifications.NotificationChannelType
 import com.example.core.notifications.NotificationClassifier
 import com.example.core.notifications.NotificationDestination
 import com.example.core.notifications.PendingDeepLinkHolder
-import com.example.data.remote.DeviceTokenUpsertDto
-import com.squareup.moshi.Moshi
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -102,38 +99,17 @@ class FcmPushNotificationsTest {
     }
 
     @Test
-    fun deviceTokenUpsertDtoSerializesExactSupabaseSchemaColumns() {
-        val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
-        val dto = DeviceTokenUpsertDto(
-            userId = "11111111-1111-1111-1111-111111111111",
-            installationId = "install-uuid-01",
-            fcmToken = "fcm_sample_registration_token",
-            deviceModel = "Pixel 9",
-            manufacturer = "Google",
-            androidVersion = "15",
-            appVersion = "1.0",
-            active = true,
-            updatedAt = "2026-12-16T10:00:00Z",
-            lastSeenAt = "2026-12-16T10:00:00Z"
-        )
-        val json = moshi.adapter(DeviceTokenUpsertDto::class.java).toJson(dto)
-        assertTrue(json.contains("\"user_id\":\"11111111-1111-1111-1111-111111111111\""))
-        assertTrue(json.contains("\"installation_id\":\"install-uuid-01\""))
-        assertTrue(json.contains("\"fcm_token\":\"fcm_sample_registration_token\""))
-        assertTrue(json.contains("\"device_model\":\"Pixel 9\""))
-        assertTrue(json.contains("\"android_version\":\"15\""))
-        assertTrue(json.contains("\"app_version\":\"1.0\""))
-        assertTrue(json.contains("\"active\":true"))
-    }
-
-    @Test
-    fun googleServicesConfigMatchesPackageNameAndContainsNoPrivateKey() {
+    fun googleServicesConfigMatchesPackageProjectAndNamedDatabaseWithoutPrivateKeys() {
         val candidates = listOf(File("google-services.json"), File("app/google-services.json"))
         val gsFile = candidates.firstOrNull { it.exists() }
         assertNotNull("app/google-services.json deve existir", gsFile)
         val content = gsFile!!.readText()
         assertTrue(content.contains("com.aistudio.helpdeskdsup.m4k9rz"))
-        assertTrue(content.contains("helpdesk-c8aa4"))
+        assertTrue(content.contains("gen-lang-client-0195824743"))
         assertFalse("Chave privada Firebase NUNCA pode estar no projeto Android", content.contains("BEGIN PRIVATE KEY"))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbId = context.getString(R.string.firestore_database_id)
+        assertEquals("ai-studio-android-helpdesk-8ba38f09-5b3e-4cf1-bf64-fa20ea88ea6d", dbId)
     }
 }
