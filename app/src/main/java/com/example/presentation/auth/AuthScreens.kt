@@ -213,7 +213,7 @@ fun LoginScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Acesso com conta Google • Firebase Security Rules",
+                            text = "Acesso seguro com sua conta Google / Gmail",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

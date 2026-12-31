@@ -18,7 +18,7 @@
     <string name="status_offline">Sem conexão com a rede</string>
     <string name="status_realtime_active">Firestore em tempo real</string>
     <string name="firebase_auth_info_title">Autenticação Google Corporativa</string>
-    <string name="firebase_auth_info_body">Acesso protegido via Google Sign-In e Firebase Security Rules para o 4º DSup.</string>
+    <string name="firebase_auth_info_body">Acesso protegido com sua conta Google/Gmail e verificação de aprovação da STI para o 4º DSup.</string>
     <string name="cd_app_logo">Emblema institucional do Help Desk 4º DSup</string>
     <string name="cd_hero_banner">Banner institucional da Seção de Tecnologia da Informação</string>
     <string name="cd_empty_state">Ilustração de lista vazia</string>
