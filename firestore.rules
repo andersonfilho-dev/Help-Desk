@@ -146,14 +146,17 @@ service cloud.firestore {
     }
 
     function isValidAsset(data) {
-      return data.patrimonyCode is string && data.patrimonyCode.size() >= 2 && data.patrimonyCode.size() <= 60 &&
+      return (!('patrimonyCode' in data) || (data.patrimonyCode is string && data.patrimonyCode.size() <= 60)) &&
         data.identification is string && data.identification.size() >= 2 && data.identification.size() <= 120 &&
         data.assetType is string && data.assetType.size() >= 2 && data.assetType.size() <= 40 &&
-        data.manufacturer is string && data.manufacturer.size() >= 1 && data.manufacturer.size() <= 80 &&
-        data.model is string && data.model.size() >= 1 && data.model.size() <= 80 &&
+        (!('manufacturer' in data) || (data.manufacturer is string && data.manufacturer.size() <= 80)) &&
+        (!('model' in data) || (data.model is string && data.model.size() <= 80)) &&
         (!('serialNumber' in data) || (data.serialNumber is string && data.serialNumber.size() <= 80)) &&
-        data.location is string && data.location.size() >= 2 && data.location.size() <= 100 &&
-        data.responsibleName is string && data.responsibleName.size() >= 2 && data.responsibleName.size() <= 100 &&
+        (!('sector' in data) || (data.sector is string && data.sector.size() <= 100)) &&
+        (!('location' in data) || (data.location is string && data.location.size() <= 120)) &&
+        (!('ipAddress' in data) || (data.ipAddress is string && data.ipAddress.size() <= 60)) &&
+        (!('responsibleName' in data) || (data.responsibleName is string && data.responsibleName.size() <= 100)) &&
+        (!('specsSummary' in data) || (data.specsSummary is string && data.specsSummary.size() <= 240)) &&
         data.conditionState in ['Novo', 'Bom', 'Regular', 'Desgastado', 'Inservível'] &&
         data.status in ['Ativo', 'Em Manutenção', 'Reserva', 'Baixado'] &&
         (!('warrantyUntil' in data) || (data.warrantyUntil is string && data.warrantyUntil.size() <= 40)) &&
@@ -469,12 +472,23 @@ service cloud.firestore {
     match /assets/{assetId} {
       allow get, list: if isSignedIn();
       allow create: if isOperationalStaff() && isValidId(assetId) &&
-        incoming().keys().hasAll(['patrimonyCode', 'identification', 'assetType', 'manufacturer', 'model', 'location', 'responsibleName', 'conditionState', 'status', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['patrimonyCode', 'identification', 'assetType', 'manufacturer', 'model', 'serialNumber', 'location', 'responsibleName', 'conditionState', 'status', 'warrantyUntil', 'notes', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasAll(['identification', 'assetType', 'conditionState', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'patrimonyCode', 'identification', 'assetType', 'manufacturer', 'model',
+          'serialNumber', 'sector', 'location', 'ipAddress', 'responsibleName',
+          'specsSummary', 'conditionState', 'status', 'warrantyUntil', 'notes',
+          'createdAt', 'updatedAt'
+        ]) &&
         isValidAsset(incoming());
       allow update: if isOperationalStaff() && isValidId(assetId) &&
+        incoming().keys().hasAll(['identification', 'assetType', 'conditionState', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'patrimonyCode', 'identification', 'assetType', 'manufacturer', 'model',
+          'serialNumber', 'sector', 'location', 'ipAddress', 'responsibleName',
+          'specsSummary', 'conditionState', 'status', 'warrantyUntil', 'notes',
+          'createdAt', 'updatedAt'
+        ]) &&
         isValidAsset(incoming()) &&
-        incoming().patrimonyCode == existing().patrimonyCode &&
         incoming().createdAt == existing().createdAt;
       allow delete: if isAdmin() && isValidId(assetId);
     }

@@ -519,7 +519,7 @@ class HelpDeskRepository(
             }
             val list = snap?.documents.orEmpty()
                 .mapNotNull { FirestoreMappers.snapshotToAsset(it) }
-                .sortedBy { it.patrimonyCode.lowercase(Locale.US) }
+                .sortedBy { (it.patrimonyCode.ifBlank { it.identification }).lowercase(Locale.US) }
             trySend(list)
         }
         awaitClose { reg.remove() }
@@ -817,7 +817,9 @@ class HelpDeskRepository(
             "category" to category.apiValue,
             "priority" to effectivePriority.apiValue,
             "assetId" to asset?.id,
-            "assetLabel" to asset?.let { "${it.patrimonyCode} — ${it.identification}" },
+            "assetLabel" to asset?.let {
+                listOfNotNull(it.patrimonyCode.takeIf { p -> p.isNotBlank() }, it.identification).joinToString(" — ")
+            },
             "status" to TicketStatus.ABERTO.apiValue,
             "queueScore" to queueScore,
             "openedAt" to FieldValue.serverTimestamp(),
@@ -856,7 +858,9 @@ class HelpDeskRepository(
                     category = category,
                     priority = effectivePriority,
                     assetId = asset?.id,
-                    assetLabel = asset?.let { "${it.patrimonyCode} — ${it.identification}" },
+                    assetLabel = asset?.let {
+                        listOfNotNull(it.patrimonyCode.takeIf { p -> p.isNotBlank() }, it.identification).joinToString(" — ")
+                    },
                     status = TicketStatus.ABERTO,
                     openedAt = FirestoreTime.nowIsoUtc(),
                     queueScore = queueScore
@@ -1204,7 +1208,7 @@ class HelpDeskRepository(
         try {
             val snap = db.collection("assets").get().await()
             val list = snap.documents.mapNotNull { FirestoreMappers.snapshotToAsset(it) }
-                .sortedBy { it.patrimonyCode.lowercase(Locale.US) }
+                .sortedBy { (it.patrimonyCode.ifBlank { it.identification }).lowercase(Locale.US) }
             AppResult.Success(list)
         } catch (e: Exception) {
             FirestoreErrorHandler.handleFirestoreError(e, OperationType.LIST, "assets", auth)
@@ -1219,28 +1223,46 @@ class HelpDeskRepository(
         manufacturer: String,
         model: String,
         serialNumber: String?,
+        sector: String,
         location: String,
+        ipAddress: String,
         responsibleName: String,
+        specsSummary: String,
         condition: AssetCondition,
         status: AssetStatus,
         warrantyUntil: String?,
         notes: String
     ): AppResult<Asset> = withContext(Dispatchers.IO) {
         val cleanPatrimony = patrimonyCode.trim()
+        val cleanId = identification.trim()
+        val cleanMfg = manufacturer.trim()
+        val cleanMod = model.trim()
+        val cleanSerial = serialNumber?.trim().orEmpty()
+        val cleanSector = sector.trim()
+        val cleanLocation = location.trim()
+        val cleanIp = ipAddress.trim()
+        val cleanResp = responsibleName.trim()
+        val cleanSpecs = specsSummary.trim()
+        val cleanWarranty = warrantyUntil?.trim().orEmpty()
+        val cleanNotes = notes.trim()
+
         val ref = db.collection("assets").document()
         val payload = mutableMapOf<String, Any?>(
-            "patrimonyCode" to cleanPatrimony,
-            "identification" to identification.trim(),
+            "patrimonyCode" to cleanPatrimony.ifBlank { null },
+            "identification" to cleanId,
             "assetType" to type.apiValue,
-            "manufacturer" to manufacturer.trim(),
-            "model" to model.trim(),
-            "serialNumber" to serialNumber?.trim()?.ifBlank { null },
-            "location" to location.trim(),
-            "responsibleName" to responsibleName.trim(),
+            "manufacturer" to cleanMfg.ifBlank { null },
+            "model" to cleanMod.ifBlank { null },
+            "serialNumber" to cleanSerial.ifBlank { null },
+            "sector" to cleanSector.ifBlank { null },
+            "location" to cleanLocation.ifBlank { null },
+            "ipAddress" to cleanIp.ifBlank { null },
+            "responsibleName" to cleanResp.ifBlank { null },
+            "specsSummary" to cleanSpecs.ifBlank { null },
             "conditionState" to condition.apiValue,
             "status" to status.apiValue,
-            "warrantyUntil" to warrantyUntil?.trim()?.ifBlank { null },
-            "notes" to notes.trim().ifBlank { null },
+            "warrantyUntil" to cleanWarranty.ifBlank { null },
+            "notes" to cleanNotes.ifBlank { null },
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         ).toFirestoreFields()
@@ -1252,23 +1274,74 @@ class HelpDeskRepository(
                 ?: Asset(
                     id = ref.id,
                     patrimonyCode = cleanPatrimony,
-                    identification = identification.trim(),
+                    identification = cleanId,
                     type = type,
-                    manufacturer = manufacturer.trim(),
-                    model = model.trim(),
-                    serialNumber = serialNumber?.trim()?.ifBlank { null },
-                    location = location.trim(),
-                    responsibleName = responsibleName.trim(),
+                    manufacturer = cleanMfg,
+                    model = cleanMod,
+                    serialNumber = cleanSerial.ifBlank { null },
+                    sector = cleanSector,
+                    location = cleanLocation,
+                    ipAddress = cleanIp,
+                    responsibleName = cleanResp,
+                    specsSummary = cleanSpecs,
                     conditionState = condition,
                     status = status,
-                    warrantyUntil = warrantyUntil?.trim()?.ifBlank { null },
-                    notes = notes.trim(),
+                    warrantyUntil = cleanWarranty.ifBlank { null },
+                    notes = cleanNotes,
                     createdAt = FirestoreTime.nowIsoUtc()
                 )
             AppResult.Success(created)
         } catch (e: Exception) {
             FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, "assets", auth)
             AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.CREATE))
+        }
+    }
+
+    suspend fun updateAsset(
+        assetId: String,
+        patrimonyCode: String,
+        identification: String,
+        type: AssetType,
+        manufacturer: String,
+        model: String,
+        serialNumber: String?,
+        sector: String,
+        location: String,
+        ipAddress: String,
+        responsibleName: String,
+        specsSummary: String,
+        condition: AssetCondition,
+        status: AssetStatus,
+        warrantyUntil: String?,
+        notes: String
+    ): AppResult<Asset> = withContext(Dispatchers.IO) {
+        val ref = db.collection("assets").document(assetId)
+        val updates = mapOf<String, Any>(
+            "patrimonyCode" to (patrimonyCode.trim().ifBlank { null } ?: FieldValue.delete()),
+            "identification" to identification.trim(),
+            "assetType" to type.apiValue,
+            "manufacturer" to (manufacturer.trim().ifBlank { null } ?: FieldValue.delete()),
+            "model" to (model.trim().ifBlank { null } ?: FieldValue.delete()),
+            "serialNumber" to (serialNumber?.trim()?.ifBlank { null } ?: FieldValue.delete()),
+            "sector" to (sector.trim().ifBlank { null } ?: FieldValue.delete()),
+            "location" to (location.trim().ifBlank { null } ?: FieldValue.delete()),
+            "ipAddress" to (ipAddress.trim().ifBlank { null } ?: FieldValue.delete()),
+            "responsibleName" to (responsibleName.trim().ifBlank { null } ?: FieldValue.delete()),
+            "specsSummary" to (specsSummary.trim().ifBlank { null } ?: FieldValue.delete()),
+            "conditionState" to condition.apiValue,
+            "status" to status.apiValue,
+            "warrantyUntil" to (warrantyUntil?.trim()?.ifBlank { null } ?: FieldValue.delete()),
+            "notes" to (notes.trim().ifBlank { null } ?: FieldValue.delete()),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        try {
+            ref.update(updates).await()
+            val updated = FirestoreMappers.snapshotToAsset(ref.get().await())
+                ?: return@withContext AppResult.Error("Equipamento não encontrado após atualização.")
+            AppResult.Success(updated)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, "assets/$assetId", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.UPDATE))
         }
     }
 
@@ -1324,9 +1397,11 @@ class HelpDeskRepository(
     ): AppResult<MaintenanceRecord> = withContext(Dispatchers.IO) {
         val uid = runCatching { requireUserId() }.getOrNull() ?: technician.id
         val ref = db.collection("maintenance_records").document()
+        val assetLabelForMaint = asset.patrimonyCode.trim().takeIf { it.length >= 2 }
+            ?: asset.identification.trim().take(60).ifBlank { "Equipamento" }
         val payload = mutableMapOf<String, Any?>(
             "assetId" to asset.id,
-            "assetPatrimony" to asset.patrimonyCode,
+            "assetPatrimony" to assetLabelForMaint,
             "maintenanceType" to type.apiValue,
             "description" to description.trim(),
             "technicianId" to uid,
@@ -1345,7 +1420,7 @@ class HelpDeskRepository(
                 ?: MaintenanceRecord(
                     id = ref.id,
                     assetId = asset.id,
-                    assetPatrimony = asset.patrimonyCode,
+                    assetPatrimony = assetLabelForMaint,
                     type = type,
                     description = description.trim(),
                     technicianId = uid,

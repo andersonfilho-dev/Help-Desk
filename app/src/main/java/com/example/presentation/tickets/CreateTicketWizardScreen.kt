@@ -916,10 +916,17 @@ private fun StepEquipmentContent(
                         asset.patrimonyCode.contains(searchQuery, ignoreCase = true) ||
                         asset.identification.contains(searchQuery, ignoreCase = true) ||
                         asset.model.contains(searchQuery, ignoreCase = true) ||
-                        asset.location.contains(searchQuery, ignoreCase = true)
+                        asset.sector.contains(searchQuery, ignoreCase = true) ||
+                        asset.location.contains(searchQuery, ignoreCase = true) ||
+                        asset.ipAddress.contains(searchQuery, ignoreCase = true) ||
+                        asset.responsibleName.contains(searchQuery, ignoreCase = true)
                 }
                 .sortedByDescending { asset ->
-                    val sectorMatch = userSector.isNotBlank() && asset.location.contains(userSector.substringBefore("—").trim(), ignoreCase = true)
+                    val token = userSector.substringBefore("—").trim()
+                    val sectorMatch = token.isNotBlank() && (
+                        asset.sector.contains(token, ignoreCase = true) ||
+                            asset.location.contains(token, ignoreCase = true)
+                        )
                     val userMatch = userName.isNotBlank() && asset.responsibleName.contains(userName, ignoreCase = true)
                     (if (userMatch) 2 else 0) + (if (sectorMatch) 1 else 0)
                 }
@@ -950,14 +957,24 @@ private fun StepEquipmentContent(
                         RadioButton(selected = isSelected, onClick = { onSelectAsset(asset) })
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${asset.patrimonyCode} · ${asset.identification}",
+                                text = listOfNotNull(
+                                    asset.patrimonyCode.takeIf { it.isNotBlank() },
+                                    asset.identification
+                                ).joinToString(" · "),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val sub = buildList {
+                                add(listOf(asset.type.label, asset.manufacturer, asset.model).filter { it.isNotBlank() }.joinToString(" "))
+                                add(asset.displayPlace)
+                                if (asset.type.supportsNetworkIp && asset.ipAddress.isNotBlank()) {
+                                    add("IP ${asset.ipAddress}")
+                                }
+                            }.joinToString(" · ")
                             Text(
-                                text = "${asset.type.label} ${asset.manufacturer} ${asset.model} · ${asset.location}",
+                                text = sub,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -1155,7 +1172,12 @@ private fun StepReviewContent(
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
             ReviewItemRow(
                 label = "Equipamento",
-                value = asset?.let { "${it.patrimonyCode} — ${it.identification}" } ?: "Não depende de equipamento específico",
+                value = asset?.let {
+                    listOfNotNull(
+                        it.patrimonyCode.takeIf { p -> p.isNotBlank() },
+                        it.identification
+                    ).joinToString(" — ")
+                } ?: "Não depende de equipamento específico",
                 onEdit = { onJumpToStep(4) }
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))

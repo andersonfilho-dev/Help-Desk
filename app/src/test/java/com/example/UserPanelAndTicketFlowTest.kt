@@ -246,6 +246,25 @@ class UserPanelAndTicketFlowTest {
         val mine = MyEquipmentFilter.associatedWithUserOrSector(assets, standardUser)
         assertEquals(1, mine.size)
         assertEquals("PAT-001", mine.first().patrimonyCode)
+
+        val noPatrimonyAsset = Asset(
+            id = "a3",
+            patrimonyCode = "",
+            identification = "PC Recepção",
+            type = AssetType.DESKTOP,
+            sector = "STI",
+            ipAddress = "10.67.12.22"
+        )
+        assertEquals("Sem patrimônio", noPatrimonyAsset.displayPatrimony)
+        assertEquals("STI", noPatrimonyAsset.displayPlace)
+        assertEquals(1, MyEquipmentFilter.associatedWithUserOrSector(listOf(noPatrimonyAsset), standardUser).size)
+        assertTrue(AssetType.DESKTOP.supportsNetworkIp)
+        assertTrue(AssetType.NOTEBOOK.supportsNetworkIp)
+        assertTrue(AssetType.IMPRESSORA.supportsNetworkIp)
+        assertTrue(AssetType.ROTEADOR.supportsNetworkIp)
+        assertTrue(AssetType.SWITCH.supportsNetworkIp)
+        assertFalse(AssetType.MONITOR.supportsNetworkIp)
+        assertFalse(AssetType.PERIFERICO.supportsNetworkIp)
     }
 
     @Test

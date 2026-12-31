@@ -1,10 +1,11 @@
 package com.example.presentation.inventory
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,28 +24,33 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,12 +72,15 @@ import com.example.core.designsystem.InstitutionalHeaderBand
 import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.assetStatusColor
 import com.example.core.format.DateFormatters
+import com.example.domain.model.AccountStatus
 import com.example.domain.model.Asset
 import com.example.domain.model.AssetCondition
 import com.example.domain.model.AssetStatus
 import com.example.domain.model.AssetType
 import com.example.domain.model.MaintenanceStatus
 import com.example.domain.model.MaintenanceType
+import com.example.domain.model.SectorOption
+import com.example.domain.model.UserProfile
 import com.example.domain.policy.RbacPolicy
 import com.example.presentation.HelpDeskUiState
 import com.example.ui.theme.BrassGold
@@ -86,7 +95,11 @@ fun InventoryScreen(
     uiState: HelpDeskUiState,
     onCreateAsset: (
         String, String, AssetType, String, String, String?, String, String,
-        AssetCondition, AssetStatus, String?, String, () -> Unit
+        String, String, String, AssetCondition, AssetStatus, String?, String, () -> Unit
+    ) -> Unit,
+    onUpdateAsset: (
+        String, String, String, AssetType, String, String, String?, String, String,
+        String, String, String, AssetCondition, AssetStatus, String?, String, () -> Unit
     ) -> Unit,
     onUpdateAssetStatus: (String, AssetStatus, AssetCondition) -> Unit,
     onCreateMaintenance: (Asset, MaintenanceType, String, MaintenanceStatus, String, String, String, () -> Unit) -> Unit
@@ -96,6 +109,7 @@ fun InventoryScreen(
     var query by remember { mutableStateOf("") }
     var selectedType by remember { mutableStateOf<AssetType?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
+    var editingAsset by remember { mutableStateOf<Asset?>(null) }
     var selectedAssetId by remember { mutableStateOf<String?>(null) }
 
     val filtered = remember(uiState.assets, query, selectedType) {
@@ -103,8 +117,13 @@ fun InventoryScreen(
             val qMatch = query.isBlank() ||
                 a.patrimonyCode.contains(query, ignoreCase = true) ||
                 a.identification.contains(query, ignoreCase = true) ||
+                a.sector.contains(query, ignoreCase = true) ||
                 a.location.contains(query, ignoreCase = true) ||
-                a.manufacturer.contains(query, ignoreCase = true)
+                a.ipAddress.contains(query, ignoreCase = true) ||
+                a.responsibleName.contains(query, ignoreCase = true) ||
+                a.manufacturer.contains(query, ignoreCase = true) ||
+                a.model.contains(query, ignoreCase = true) ||
+                a.specsSummary.contains(query, ignoreCase = true)
             val tMatch = selectedType == null || a.type == selectedType
             qMatch && tMatch
         }
@@ -138,7 +157,7 @@ fun InventoryScreen(
             ) {
                 InstitutionalHeaderBand(
                     title = "Inventário Patrimonial",
-                    subtitle = "Controle de ativos, equipamentos e manutenções STI",
+                    subtitle = "Controle adaptativo de equipamentos, IP, seção e posse",
                     badgeText = "PARQUE DE TI • 4º DSup",
                     badgeColor = BrassGold,
                     trailingContent = {
@@ -152,7 +171,7 @@ fun InventoryScreen(
                 ClearableSearchField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = "Buscar patrimônio, identificação, fabricante ou setor...",
+                    placeholder = "Buscar nome, patrimônio, IP, seção ou responsável...",
                     modifier = Modifier.testTag("inventory_search_input")
                 )
                 Row(
@@ -176,8 +195,8 @@ fun InventoryScreen(
 
             if (filtered.isEmpty()) {
                 EmptyStatePanel(
-                    title = "Nenhum equipamento cadastrado",
-                    subtitle = "Cadastre desktops, notebooks, impressoras e ativos de rede do 4º DSup.",
+                    title = "Nenhum equipamento encontrado",
+                    subtitle = "Cadastre desktops, notebooks, impressoras, ativos de rede ou periféricos — só o tipo e a identificação são obrigatórios.",
                     actionLabel = if (canManage) "Cadastrar Equipamento" else null,
                     onAction = if (canManage) ({ showCreateDialog = true }) else null
                 )
@@ -195,12 +214,33 @@ fun InventoryScreen(
     }
 
     if (showCreateDialog) {
-        CreateAssetDialog(
+        AssetFormDialog(
+            initialAsset = null,
+            sectors = uiState.sectors,
+            profiles = uiState.allProfiles,
             isLoading = uiState.isLoading,
             onDismiss = { showCreateDialog = false },
-            onSubmit = { pat, id, type, mfg, mod, serial, loc, resp, cond, status, war, notes ->
-                onCreateAsset(pat, id, type, mfg, mod, serial, loc, resp, cond, status, war, notes) {
+            onSubmit = { pat, id, type, mfg, mod, serial, sec, loc, ip, resp, specs, cond, status, war, notes ->
+                onCreateAsset(pat, id, type, mfg, mod, serial, sec, loc, ip, resp, specs, cond, status, war, notes) {
                     showCreateDialog = false
+                }
+            }
+        )
+    }
+
+    editingAsset?.let { target ->
+        AssetFormDialog(
+            initialAsset = target,
+            sectors = uiState.sectors,
+            profiles = uiState.allProfiles,
+            isLoading = uiState.isLoading,
+            onDismiss = { editingAsset = null },
+            onSubmit = { pat, id, type, mfg, mod, serial, sec, loc, ip, resp, specs, cond, status, war, notes ->
+                onUpdateAsset(
+                    target.id,
+                    pat, id, type, mfg, mod, serial, sec, loc, ip, resp, specs, cond, status, war, notes
+                ) {
+                    editingAsset = null
                 }
             }
         )
@@ -213,6 +253,7 @@ fun InventoryScreen(
             asset = asset,
             maintenanceHistory = history,
             canManage = canManage,
+            onEdit = { editingAsset = asset },
             onUpdateStatus = onUpdateAssetStatus,
             onCreateMaintenance = onCreateMaintenance,
             onDismiss = { selectedAssetId = null }
@@ -223,9 +264,19 @@ fun InventoryScreen(
 @Composable
 private fun AssetCard(asset: Asset, onClick: () -> Unit) {
     val statusColor = assetStatusColor(asset.status)
+    val hardwareLine = listOfNotNull(
+        asset.type.label,
+        listOf(asset.manufacturer, asset.model)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .takeIf { it.isNotBlank() },
+        asset.specsSummary.takeIf { it.isNotBlank() }
+    ).joinToString(" • ")
+
     AccentStatusCard(
         accentColor = statusColor,
-        onClick = onClick
+        onClick = onClick,
+        modifier = Modifier.testTag("asset_card_${asset.id}")
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -241,96 +292,452 @@ private fun AssetCard(asset: Asset, onClick: () -> Unit) {
                     shape = RoundedCornerShape(9.dp)
                 )
                 Text(
-                    text = asset.patrimonyCode,
+                    text = asset.displayPatrimony,
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
+                    color = if (asset.patrimonyCode.isNotBlank()) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
             }
             StatusPill(asset.status.apiValue, statusColor)
         }
         Text(asset.identification, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         Text(
-            text = "${asset.type.label} • ${asset.manufacturer} ${asset.model}".trim(),
+            text = hardwareLine,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = "Local: ${asset.location} • Resp.: ${asset.responsibleName.ifBlank { "Não definido" }} • Estado: ${asset.conditionState.apiValue}",
-            style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        val details = buildList {
+            add("Seção/Local: ${asset.displayPlace}")
+            if (asset.type.supportsNetworkIp && asset.ipAddress.isNotBlank()) {
+                add("IP: ${asset.ipAddress}")
+            }
+            add("Com: ${asset.responsibleName.ifBlank { "Disponível / Seção" }}")
+            add("Estado: ${asset.conditionState.apiValue}")
+        }.joinToString(" • ")
+        Text(
+            text = details,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 3,
             overflow = TextOverflow.Ellipsis
         )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CreateAssetDialog(
+private fun AssetFormDialog(
+    initialAsset: Asset?,
+    sectors: List<SectorOption>,
+    profiles: List<UserProfile>,
     isLoading: Boolean,
     onDismiss: () -> Unit,
-    onSubmit: (String, String, AssetType, String, String, String?, String, String, AssetCondition, AssetStatus, String?, String) -> Unit
+    onSubmit: (
+        String, String, AssetType, String, String, String?, String, String,
+        String, String, String, AssetCondition, AssetStatus, String?, String
+    ) -> Unit
 ) {
-    var patrimony by remember { mutableStateOf("") }
-    var identification by remember { mutableStateOf("") }
-    var type by remember { mutableStateOf(AssetType.DESKTOP) }
-    var manufacturer by remember { mutableStateOf("") }
-    var model by remember { mutableStateOf("") }
-    var serial by remember { mutableStateOf("") }
-    var location by remember { mutableStateOf("") }
-    var responsible by remember { mutableStateOf("") }
-    var condition by remember { mutableStateOf(AssetCondition.BOM) }
-    var status by remember { mutableStateOf(AssetStatus.ATIVO) }
-    var warranty by remember { mutableStateOf("") }
-    var notes by remember { mutableStateOf("") }
-    var typeExpanded by remember { mutableStateOf(false) }
+    val isEditing = initialAsset != null
+    var type by remember(initialAsset) { mutableStateOf(initialAsset?.type ?: AssetType.DESKTOP) }
+    var identification by remember(initialAsset) { mutableStateOf(initialAsset?.identification.orEmpty()) }
+    var patrimony by remember(initialAsset) { mutableStateOf(initialAsset?.patrimonyCode.orEmpty()) }
+    var sector by remember(initialAsset) { mutableStateOf(initialAsset?.sector.orEmpty()) }
+    var location by remember(initialAsset) { mutableStateOf(initialAsset?.location.orEmpty()) }
+    var ipAddress by remember(initialAsset) { mutableStateOf(initialAsset?.ipAddress.orEmpty()) }
+    var responsible by remember(initialAsset) { mutableStateOf(initialAsset?.responsibleName.orEmpty()) }
+    var specsSummary by remember(initialAsset) { mutableStateOf(initialAsset?.specsSummary.orEmpty()) }
+
+    var manufacturer by remember(initialAsset) { mutableStateOf(initialAsset?.manufacturer.orEmpty()) }
+    var model by remember(initialAsset) { mutableStateOf(initialAsset?.model.orEmpty()) }
+    var serial by remember(initialAsset) { mutableStateOf(initialAsset?.serialNumber.orEmpty()) }
+    var condition by remember(initialAsset) { mutableStateOf(initialAsset?.conditionState ?: AssetCondition.BOM) }
+    var status by remember(initialAsset) { mutableStateOf(initialAsset?.status ?: AssetStatus.ATIVO) }
+    var warranty by remember(initialAsset) { mutableStateOf(initialAsset?.warrantyUntil.orEmpty()) }
+    var notes by remember(initialAsset) { mutableStateOf(initialAsset?.notes.orEmpty()) }
+
+    val hasExtraPopulated = remember(initialAsset) {
+        initialAsset != null && (
+            initialAsset.manufacturer.isNotBlank() ||
+                initialAsset.model.isNotBlank() ||
+                !initialAsset.serialNumber.isNullOrBlank() ||
+                !initialAsset.warrantyUntil.isNullOrBlank() ||
+                initialAsset.notes.isNotBlank() ||
+                initialAsset.conditionState != AssetCondition.BOM ||
+                initialAsset.status != AssetStatus.ATIVO
+            )
+    }
+    var showExtraFields by remember(initialAsset) { mutableStateOf(hasExtraPopulated) }
+    var sectorMenuExpanded by remember { mutableStateOf(false) }
+    var responsibleMenuExpanded by remember { mutableStateOf(false) }
+
+    val activeSectors = remember(sectors) {
+        sectors.filter { it.isActive }.map { it.name.trim() }.filter { it.isNotBlank() }.distinct()
+    }
+    val approvedUsers = remember(profiles) {
+        profiles.filter { it.status == AccountStatus.APROVADO }
+            .map { profile ->
+                val shortRank = profile.rank.shortTitle.takeIf { it.isNotBlank() }
+                val label = listOfNotNull(shortRank, profile.warName.ifBlank { profile.fullName })
+                    .joinToString(" ")
+                    .trim()
+                label to profile.sector
+            }
+            .filter { it.first.isNotBlank() }
+            .distinctBy { it.first.lowercase() }
+            .sortedBy { it.first }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Cadastrar Equipamento") },
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(if (isEditing) "Editar Equipamento" else "Cadastrar Equipamento")
+                Text(
+                    text = "Apenas o tipo e a identificação são obrigatórios. Todo o restante é opcional e editável.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedTextField(value = patrimony, onValueChange = { patrimony = it }, label = { Text("Nº Patrimônio *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = identification, onValueChange = { identification = it }, label = { Text("Identificação / Hostname *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                ExposedDropdownMenuBox(expanded = typeExpanded, onExpandedChange = { typeExpanded = it }) {
+                Text(
+                    text = "1. Tipo de equipamento *",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AssetType.entries.forEach { t ->
+                        FilterChip(
+                            selected = type == t,
+                            onClick = { type = t },
+                            label = { Text(t.label) },
+                            modifier = Modifier.testTag("asset_type_chip_${t.name.lowercase()}")
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = identification,
+                    onValueChange = { identification = it },
+                    label = { Text(type.identificationLabel) },
+                    placeholder = { Text(type.identificationHint) },
+                    supportingText = { Text("Obrigatório (mínimo 2 caracteres)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("asset_identification_input")
+                )
+
+                Box(modifier = Modifier.fillMaxWidth()) {
                     OutlinedTextField(
-                        value = type.label,
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Tipo") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = typeExpanded) },
-                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                        value = sector,
+                        onValueChange = { sector = it },
+                        label = { Text("Seção onde está (opcional)") },
+                        placeholder = { Text("Ex.: STI, 1ª Seção, Almoxarifado") },
+                        singleLine = true,
+                        trailingIcon = {
+                            if (activeSectors.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { sectorMenuExpanded = true },
+                                    modifier = Modifier.testTag("asset_sector_picker_button")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.ArrowDropDown,
+                                        contentDescription = "Selecionar seção cadastrada"
+                                    )
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("asset_sector_input")
                     )
-                    ExposedDropdownMenu(expanded = typeExpanded, onDismissRequest = { typeExpanded = false }) {
-                        AssetType.entries.forEach { t ->
-                            DropdownMenuItem(text = { Text(t.label) }, onClick = { type = t; typeExpanded = false })
+                    DropdownMenu(
+                        expanded = sectorMenuExpanded,
+                        onDismissRequest = { sectorMenuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Não informada (limpar)") },
+                            onClick = {
+                                sector = ""
+                                sectorMenuExpanded = false
+                            }
+                        )
+                        activeSectors.forEach { sectorName ->
+                            DropdownMenuItem(
+                                text = { Text(sectorName) },
+                                onClick = {
+                                    sector = sectorName
+                                    sectorMenuExpanded = false
+                                }
+                            )
                         }
                     }
                 }
-                OutlinedTextField(value = manufacturer, onValueChange = { manufacturer = it }, label = { Text("Fabricante") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = model, onValueChange = { model = it }, label = { Text("Modelo") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = serial, onValueChange = { serial = it }, label = { Text("Nº de Série (se autorizado)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = location, onValueChange = { location = it }, label = { Text("Localização / Setor *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = responsible, onValueChange = { responsible = it }, label = { Text("Responsável") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = warranty, onValueChange = { warranty = it }, label = { Text("Garantia (ex: 2027-12)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Observações") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+
+                OutlinedTextField(
+                    value = location,
+                    onValueChange = { location = it },
+                    label = { Text("Sala / Mesa / Rack (opcional)") },
+                    placeholder = { Text("Ex.: Sala 02, Mesa 3 ou Rack Principal") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("asset_location_input")
+                )
+
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = responsible,
+                        onValueChange = { responsible = it },
+                        label = { Text("${type.responsibleLabel} (opcional)") },
+                        placeholder = { Text("Ex.: 3º Sgt Silva ou Disponível na seção") },
+                        singleLine = true,
+                        trailingIcon = {
+                            if (approvedUsers.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { responsibleMenuExpanded = true },
+                                    modifier = Modifier.testTag("asset_responsible_picker_button")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.ArrowDropDown,
+                                        contentDescription = "Selecionar militar ou servidor"
+                                    )
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("asset_responsible_input")
+                    )
+                    DropdownMenu(
+                        expanded = responsibleMenuExpanded,
+                        onDismissRequest = { responsibleMenuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Disponível / Na seção (limpar)") },
+                            onClick = {
+                                responsible = ""
+                                responsibleMenuExpanded = false
+                            }
+                        )
+                        approvedUsers.forEach { (displayName, userSector) ->
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(displayName)
+                                        if (userSector.isNotBlank()) {
+                                            Text(
+                                                text = userSector,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                },
+                                onClick = {
+                                    responsible = displayName
+                                    if (sector.isBlank() && userSector.isNotBlank()) {
+                                        sector = userSector
+                                    }
+                                    responsibleMenuExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = type.supportsNetworkIp) {
+                    OutlinedTextField(
+                        value = ipAddress,
+                        onValueChange = { ipAddress = it },
+                        label = { Text("Endereço IP (opcional)") },
+                        placeholder = { Text("Ex.: 10.67.12.45 ou DHCP") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("asset_ip_input")
+                    )
+                }
+
+                OutlinedTextField(
+                    value = patrimony,
+                    onValueChange = { patrimony = it },
+                    label = { Text("Nº Patrimônio (opcional)") },
+                    placeholder = { Text("Deixe vazio se a máquina não tiver plaqueta") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("asset_patrimony_input")
+                )
+
+                OutlinedTextField(
+                    value = specsSummary,
+                    onValueChange = { specsSummary = it },
+                    label = { Text("${type.specsLabel} (opcional)") },
+                    placeholder = { Text(type.specsHint) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("asset_specs_input")
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clickable { showExtraFields = !showExtraFields }
+                        .testTag("asset_extra_toggle")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Dados complementares (opcionais)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Marca, modelo, série, situação, conservação e observações",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = if (showExtraFields) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = if (showExtraFields) "Ocultar dados complementares" else "Exibir dados complementares"
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = showExtraFields) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = manufacturer,
+                            onValueChange = { manufacturer = it },
+                            label = { Text("Fabricante (opcional)") },
+                            placeholder = { Text("Ex.: Dell, Lenovo, HP, MikroTik") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = model,
+                            onValueChange = { model = it },
+                            label = { Text("Modelo (opcional)") },
+                            placeholder = { Text("Ex.: OptiPlex 7090, ThinkPad E14") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = serial,
+                            onValueChange = { serial = it },
+                            label = { Text("Nº de Série (opcional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            text = "Situação operacional",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            AssetStatus.entries.forEach { st ->
+                                FilterChip(
+                                    selected = status == st,
+                                    onClick = { status = st },
+                                    label = { Text(st.apiValue) }
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Estado de conservação",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            AssetCondition.entries.forEach { cond ->
+                                FilterChip(
+                                    selected = condition == cond,
+                                    onClick = { condition = cond },
+                                    label = { Text(cond.apiValue) }
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = warranty,
+                            onValueChange = { warranty = it },
+                            label = { Text("Garantia (opcional)") },
+                            placeholder = { Text("Ex.: 2027-12") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = notes,
+                            onValueChange = { notes = it },
+                            label = { Text("Observações (opcional)") },
+                            minLines = 2,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    onSubmit(patrimony, identification, type, manufacturer, model, serial, location, responsible, condition, status, warranty, notes)
+                    val effectiveIp = if (type.supportsNetworkIp) ipAddress.trim() else ""
+                    onSubmit(
+                        patrimony.trim(),
+                        identification.trim(),
+                        type,
+                        manufacturer.trim(),
+                        model.trim(),
+                        serial.trim().ifBlank { null },
+                        sector.trim(),
+                        location.trim(),
+                        effectiveIp,
+                        responsible.trim(),
+                        specsSummary.trim(),
+                        condition,
+                        status,
+                        warranty.trim().ifBlank { null },
+                        notes.trim()
+                    )
                 },
-                enabled = !isLoading && patrimony.isNotBlank() && identification.isNotBlank() && location.isNotBlank()
+                enabled = !isLoading && identification.trim().length >= 2,
+                modifier = Modifier.testTag("asset_form_save_button")
             ) {
-                Text("Salvar")
+                Text(if (isEditing) "Salvar alterações" else "Salvar")
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } }
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
     )
 }
 
@@ -339,6 +746,7 @@ private fun AssetDetailDialog(
     asset: Asset,
     maintenanceHistory: List<com.example.domain.model.MaintenanceRecord>,
     canManage: Boolean,
+    onEdit: () -> Unit,
     onUpdateStatus: (String, AssetStatus, AssetCondition) -> Unit,
     onCreateMaintenance: (Asset, MaintenanceType, String, MaintenanceStatus, String, String, String, () -> Unit) -> Unit,
     onDismiss: () -> Unit
@@ -349,7 +757,15 @@ private fun AssetDetailDialog(
         onDismissRequest = onDismiss,
         title = {
             Column {
-                Text(asset.patrimonyCode, style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono))
+                Text(
+                    text = asset.displayPatrimony,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                    color = if (asset.patrimonyCode.isNotBlank()) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
                 Text(asset.identification, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
         },
@@ -360,15 +776,37 @@ private fun AssetDetailDialog(
             ) {
                 StatusPill(asset.status.apiValue, assetStatusColor(asset.status))
                 Text("Tipo: ${asset.type.label}", style = MaterialTheme.typography.bodySmall)
-                Text("Fabricante / Modelo: ${asset.manufacturer} ${asset.model}", style = MaterialTheme.typography.bodySmall)
-                Text("Localização: ${asset.location}", style = MaterialTheme.typography.bodySmall)
-                Text("Responsável: ${asset.responsibleName.ifBlank { "-" }}", style = MaterialTheme.typography.bodySmall)
+                Text("Seção: ${asset.sector.ifBlank { "Não informada" }}", style = MaterialTheme.typography.bodySmall)
+                if (asset.location.isNotBlank()) {
+                    Text("Sala / Local: ${asset.location}", style = MaterialTheme.typography.bodySmall)
+                }
+                if (asset.type.supportsNetworkIp) {
+                    Text("Endereço IP: ${asset.ipAddress.ifBlank { "Não informado" }}", style = MaterialTheme.typography.bodySmall)
+                }
+                Text(
+                    text = "${asset.type.responsibleLabel}: ${asset.responsibleName.ifBlank { "Disponível / Seção" }}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (asset.specsSummary.isNotBlank()) {
+                    Text("${asset.type.specsLabel}: ${asset.specsSummary}", style = MaterialTheme.typography.bodySmall)
+                }
+                val brandModel = listOf(asset.manufacturer, asset.model).filter { it.isNotBlank() }.joinToString(" ")
+                if (brandModel.isNotBlank()) {
+                    Text("Fabricante / Modelo: $brandModel", style = MaterialTheme.typography.bodySmall)
+                }
+                if (!asset.serialNumber.isNullOrBlank()) {
+                    Text("Nº de Série: ${asset.serialNumber}", style = MaterialTheme.typography.bodySmall)
+                }
                 Text("Conservação: ${asset.conditionState.apiValue}", style = MaterialTheme.typography.bodySmall)
                 if (!asset.warrantyUntil.isNullOrBlank()) {
                     Text("Garantia: ${asset.warrantyUntil}", style = MaterialTheme.typography.bodySmall)
                 }
+                if (asset.notes.isNotBlank()) {
+                    Text("Observações: ${asset.notes}", style = MaterialTheme.typography.bodySmall)
+                }
 
                 if (canManage) {
+                    HorizontalDivider()
                     Text("Alterar Situação", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -382,6 +820,16 @@ private fun AssetDetailDialog(
                             )
                         }
                     }
+                    FilledTonalButton(
+                        onClick = onEdit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_asset_button")
+                    ) {
+                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Editar tudo no equipamento")
+                    }
                     OutlinedButton(
                         onClick = { showMaintForm = true },
                         modifier = Modifier.fillMaxWidth()
@@ -392,6 +840,7 @@ private fun AssetDetailDialog(
                     }
                 }
 
+                HorizontalDivider()
                 Text(
                     text = "Histórico de Manutenções (${maintenanceHistory.size})",
                     style = MaterialTheme.typography.titleSmall,
@@ -444,7 +893,7 @@ fun RegisterMaintenanceDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Manutenção — ${asset.patrimonyCode}") },
+        title = { Text("Manutenção — ${asset.patrimonyCode.ifBlank { asset.identification }}") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),

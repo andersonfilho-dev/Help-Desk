@@ -668,6 +668,7 @@ private fun AuthenticatedShell(
                             InventoryScreen(
                                 uiState = uiState,
                                 onCreateAsset = viewModel::createAsset,
+                                onUpdateAsset = viewModel::updateAsset,
                                 onUpdateAssetStatus = viewModel::updateAssetStatus,
                                 onCreateMaintenance = viewModel::createMaintenanceRecord
                             )

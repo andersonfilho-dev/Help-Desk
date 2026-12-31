@@ -139,7 +139,7 @@ class ReportExporter(private val context: Context) {
                     assets.take(6).forEach { asset ->
                         if (y < 810f) {
                             canvas.drawText(
-                                "${asset.patrimonyCode} — ${asset.identification.take(36)} (${asset.status.apiValue})",
+                                "${asset.displayPatrimony} — ${asset.identification.take(36)} (${asset.status.apiValue})",
                                 32f,
                                 y,
                                 bodyPaint

@@ -808,11 +808,39 @@ test("Assets, maintenance, notifications, user_devices, audit_logs & admin catal
       assetType: "Computador",
       manufacturer: "Dell",
       model: "OptiPlex",
+      sector: "STI",
       location: "STI",
+      ipAddress: "10.67.12.10",
       responsibleName: "Cb Técnico",
+      specsSummary: "i5 / 16GB / SSD 256GB",
       conditionState: "Bom",
       status: "Ativo",
       createdAt: now,
+      updatedAt: now,
+    })
+  );
+  // Asset without patrimonyCode / manufacturer / model / responsibleName succeeds
+  await assertSucceeds(
+    techDb.collection("assets").doc("asset_no_pat").set({
+      identification: "Impressora Almoxarifado",
+      assetType: "Impressora",
+      sector: "Almoxarifado",
+      ipAddress: "10.67.12.55",
+      conditionState: "Bom",
+      status: "Ativo",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  // Staff can update all fields including adding/changing patrimonyCode, sector, ipAddress, and holder
+  await assertSucceeds(
+    techDb.collection("assets").doc("asset_no_pat").update({
+      patrimonyCode: "PAT-777",
+      assetType: "Notebook",
+      sector: "1ª Seção",
+      ipAddress: "10.67.12.88",
+      responsibleName: "3º Sgt Azevedo",
+      specsSummary: "i7 / 16GB",
       updatedAt: now,
     })
   );

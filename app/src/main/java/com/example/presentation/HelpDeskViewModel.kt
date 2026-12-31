@@ -944,8 +944,11 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
         manufacturer: String,
         model: String,
         serialNumber: String?,
+        sector: String,
         location: String,
+        ipAddress: String,
         responsibleName: String,
+        specsSummary: String,
         condition: AssetCondition,
         status: AssetStatus,
         warrantyUntil: String?,
@@ -956,10 +959,48 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             when (val res = repository.createAsset(
                 patrimonyCode, identification, type, manufacturer, model, serialNumber,
-                location, responsibleName, condition, status, warrantyUntil, notes
+                sector, location, ipAddress, responsibleName, specsSummary,
+                condition, status, warrantyUntil, notes
             )) {
                 is AppResult.Success -> {
-                    _uiState.update { it.copy(isLoading = false, infoMessage = "Equipamento ${res.data.patrimonyCode} cadastrado.") }
+                    val label = res.data.patrimonyCode.ifBlank { res.data.identification }
+                    _uiState.update { it.copy(isLoading = false, infoMessage = "Equipamento $label cadastrado.") }
+                    onSuccess()
+                }
+                is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
+            }
+        }
+    }
+
+    fun updateAsset(
+        assetId: String,
+        patrimonyCode: String,
+        identification: String,
+        type: AssetType,
+        manufacturer: String,
+        model: String,
+        serialNumber: String?,
+        sector: String,
+        location: String,
+        ipAddress: String,
+        responsibleName: String,
+        specsSummary: String,
+        condition: AssetCondition,
+        status: AssetStatus,
+        warrantyUntil: String?,
+        notes: String,
+        onSuccess: () -> Unit
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            when (val res = repository.updateAsset(
+                assetId, patrimonyCode, identification, type, manufacturer, model, serialNumber,
+                sector, location, ipAddress, responsibleName, specsSummary,
+                condition, status, warrantyUntil, notes
+            )) {
+                is AppResult.Success -> {
+                    val label = res.data.patrimonyCode.ifBlank { res.data.identification }
+                    _uiState.update { it.copy(isLoading = false, infoMessage = "Equipamento $label atualizado.") }
                     onSuccess()
                 }
                 is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }

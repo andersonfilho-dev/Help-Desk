@@ -81,7 +81,9 @@ object MyEquipmentFilter {
         val warToken = profile.warName.trim()
         val fullNameToken = profile.fullName.trim()
         return assets.filter { asset ->
-            val matchesSector = sectorRegex?.containsMatchIn(asset.location) == true
+            val matchesSector = sectorRegex?.let {
+                it.containsMatchIn(asset.sector) || it.containsMatchIn(asset.location)
+            } == true
             val matchesWar = warToken.length >= 2 && asset.responsibleName.contains(warToken, ignoreCase = true)
             val matchesFull = fullNameToken.length >= 3 && asset.responsibleName.contains(fullNameToken, ignoreCase = true)
             matchesSector || matchesWar || matchesFull
@@ -116,7 +118,9 @@ fun MyEquipmentScreen(
                 asset.identification.contains(searchQuery, ignoreCase = true) ||
                 asset.manufacturer.contains(searchQuery, ignoreCase = true) ||
                 asset.model.contains(searchQuery, ignoreCase = true) ||
+                asset.sector.contains(searchQuery, ignoreCase = true) ||
                 asset.location.contains(searchQuery, ignoreCase = true) ||
+                asset.ipAddress.contains(searchQuery, ignoreCase = true) ||
                 asset.responsibleName.contains(searchQuery, ignoreCase = true)
         }
     }
@@ -233,7 +237,7 @@ private fun ReadOnlyAssetCard(
     AccentStatusCard(
         accentColor = statusColor,
         onClick = onClick,
-        modifier = Modifier.testTag("my_equipment_card_${asset.patrimonyCode}")
+        modifier = Modifier.testTag("my_equipment_card_${asset.patrimonyCode.ifBlank { asset.id }}")
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -252,17 +256,28 @@ private fun ReadOnlyAssetCard(
                     shape = RoundedCornerShape(9.dp)
                 )
                 Text(
-                    text = asset.patrimonyCode,
+                    text = asset.displayPatrimony,
                     style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono),
-                    color = MaterialTheme.colorScheme.primary,
+                    color = if (asset.patrimonyCode.isNotBlank()) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     fontWeight = FontWeight.Bold
                 )
             }
             StatusPill(asset.status.apiValue, statusColor)
         }
 
+        val hardwareLine = listOfNotNull(
+            asset.identification.ifBlank { null },
+            listOf(asset.type.label, asset.manufacturer, asset.model)
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+                .takeIf { it.isNotBlank() }
+        ).joinToString(" · ")
         Text(
-            text = "${asset.type.label} · ${asset.manufacturer} ${asset.model}".trim(),
+            text = hardwareLine,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             maxLines = 2,
@@ -275,7 +290,12 @@ private fun ReadOnlyAssetCard(
         ) {
             Icon(Icons.Filled.LocationOn, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
-                text = asset.location,
+                text = buildString {
+                    append(asset.displayPlace)
+                    if (asset.type.supportsNetworkIp && asset.ipAddress.isNotBlank()) {
+                        append(" · IP ${asset.ipAddress}")
+                    }
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -289,7 +309,7 @@ private fun ReadOnlyAssetCard(
         ) {
             Icon(Icons.Filled.Person, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
-                text = "Responsável: ${asset.responsibleName}",
+                text = "${asset.type.responsibleLabel}: ${asset.responsibleName.ifBlank { "Disponível / Seção" }}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -312,12 +332,16 @@ private fun ReadOnlyAssetDetailDialog(
         title = {
             Column {
                 Text(
-                    text = asset.patrimonyCode,
+                    text = asset.displayPatrimony,
                     style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
-                    color = MaterialTheme.colorScheme.primary
+                    color = if (asset.patrimonyCode.isNotBlank()) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
                 Text(
-                    text = asset.identification.ifBlank { "${asset.type.label} ${asset.model}" },
+                    text = asset.identification.ifBlank { "${asset.type.label} ${asset.model}".trim() },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -335,12 +359,21 @@ private fun ReadOnlyAssetDetailDialog(
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("Tipo: ${asset.type.label}", style = MaterialTheme.typography.bodySmall)
-                        Text("Fabricante / Modelo: ${asset.manufacturer} ${asset.model}", style = MaterialTheme.typography.bodySmall)
+                        val brandModel = listOf(asset.manufacturer, asset.model).filter { it.isNotBlank() }.joinToString(" ")
+                        if (brandModel.isNotBlank()) {
+                            Text("Fabricante / Modelo: $brandModel", style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (asset.specsSummary.isNotBlank()) {
+                            Text("${asset.type.specsLabel}: ${asset.specsSummary}", style = MaterialTheme.typography.bodySmall)
+                        }
                         if (!asset.serialNumber.isNullOrBlank()) {
                             Text("Nº de Série: ${asset.serialNumber}", style = MaterialTheme.typography.bodySmall)
                         }
-                        Text("Localização: ${asset.location}", style = MaterialTheme.typography.bodySmall)
-                        Text("Responsável: ${asset.responsibleName}", style = MaterialTheme.typography.bodySmall)
+                        Text("Seção / Local: ${asset.displayPlace}", style = MaterialTheme.typography.bodySmall)
+                        if (asset.type.supportsNetworkIp && asset.ipAddress.isNotBlank()) {
+                            Text("Endereço IP: ${asset.ipAddress}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text("${asset.type.responsibleLabel}: ${asset.responsibleName.ifBlank { "Disponível / Seção" }}", style = MaterialTheme.typography.bodySmall)
                         Text("Situação: ${asset.status.apiValue} (${asset.conditionState.apiValue})", style = MaterialTheme.typography.bodySmall)
                     }
                 }

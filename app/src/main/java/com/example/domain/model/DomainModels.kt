@@ -431,15 +431,96 @@ data class TicketHistoryEntry(
     val createdAt: String
 )
 
-enum class AssetType(val apiValue: String, val label: String) {
-    DESKTOP("Desktop", "Desktop"),
-    NOTEBOOK("Notebook", "Notebook"),
-    MONITOR("Monitor", "Monitor"),
-    IMPRESSORA("Impressora", "Impressora"),
-    ROTEADOR("Roteador", "Roteador"),
-    SWITCH("Switch", "Switch"),
-    PERIFERICO("Periférico", "Periférico"),
-    OUTRO("Outro", "Outros");
+enum class AssetType(
+    val apiValue: String,
+    val label: String,
+    val supportsNetworkIp: Boolean,
+    val identificationLabel: String,
+    val identificationHint: String,
+    val responsibleLabel: String,
+    val specsLabel: String,
+    val specsHint: String
+) {
+    DESKTOP(
+        apiValue = "Desktop",
+        label = "Desktop",
+        supportsNetworkIp = true,
+        identificationLabel = "Nome da máquina / Hostname *",
+        identificationHint = "Ex.: PC-S4-01 ou Estação Protocolo",
+        responsibleLabel = "Com quem está (militar/servidor)",
+        specsLabel = "Configuração (SO / CPU / RAM / SSD)",
+        specsHint = "Ex.: Win 11 • i5 • 16GB • SSD 512GB"
+    ),
+    NOTEBOOK(
+        apiValue = "Notebook",
+        label = "Notebook",
+        supportsNetworkIp = true,
+        identificationLabel = "Nome do notebook / Hostname *",
+        identificationHint = "Ex.: NB-CMT-01 ou Notebook STI",
+        responsibleLabel = "Com quem está (militar/servidor)",
+        specsLabel = "Configuração (SO / CPU / RAM / SSD)",
+        specsHint = "Ex.: Win 11 • i7 • 16GB • SSD 512GB"
+    ),
+    MONITOR(
+        apiValue = "Monitor",
+        label = "Monitor",
+        supportsNetworkIp = false,
+        identificationLabel = "Identificação do monitor *",
+        identificationHint = "Ex.: Monitor Dell 24\" Mesa 2",
+        responsibleLabel = "Com quem está (militar/servidor)",
+        specsLabel = "Tamanho e entradas",
+        specsHint = "Ex.: 24\" • HDMI / DisplayPort"
+    ),
+    IMPRESSORA(
+        apiValue = "Impressora",
+        label = "Impressora",
+        supportsNetworkIp = true,
+        identificationLabel = "Identificação da impressora *",
+        identificationHint = "Ex.: HP LaserJet Almoxarifado",
+        responsibleLabel = "Responsável pelo setor/equipamento",
+        specsLabel = "Conexão / Suprimento",
+        specsHint = "Ex.: Rede Ethernet • Toner 58A"
+    ),
+    ROTEADOR(
+        apiValue = "Roteador",
+        label = "Roteador",
+        supportsNetworkIp = true,
+        identificationLabel = "Identificação do roteador *",
+        identificationHint = "Ex.: RTR-S3-WiFi ou MikroTik Borda",
+        responsibleLabel = "Responsável técnico",
+        specsLabel = "Banda / Firmware / Observação",
+        specsHint = "Ex.: Dual Band • SSID 4DSup-Intranet"
+    ),
+    SWITCH(
+        apiValue = "Switch",
+        label = "Switch",
+        supportsNetworkIp = true,
+        identificationLabel = "Identificação do switch *",
+        identificationHint = "Ex.: SW-RACK-PRINCIPAL-01",
+        responsibleLabel = "Responsável técnico",
+        specsLabel = "Portas / PoE / Rack",
+        specsHint = "Ex.: 24 portas Gigabit PoE • Rack STI"
+    ),
+    PERIFERICO(
+        apiValue = "Periférico",
+        label = "Periférico",
+        supportsNetworkIp = false,
+        identificationLabel = "Identificação do periférico *",
+        identificationHint = "Ex.: Nobreak SMS 1200VA ou Scanner",
+        responsibleLabel = "Com quem está (militar/servidor)",
+        specsLabel = "Especificação técnica",
+        specsHint = "Ex.: 1200VA Bivolt / USB"
+    ),
+    OUTRO(
+        apiValue = "Outro",
+        label = "Outros",
+        supportsNetworkIp = true,
+        identificationLabel = "Identificação do equipamento *",
+        identificationHint = "Ex.: Servidor NAS ou Projetor Auditório",
+        responsibleLabel = "Com quem está / Responsável",
+        specsLabel = "Especificações técnicas",
+        specsHint = "Detalhes principais do equipamento"
+    );
 
     companion object {
         fun fromApi(value: String?): AssetType =
@@ -474,20 +555,33 @@ enum class AssetStatus(val apiValue: String) {
 
 data class Asset(
     val id: String,
-    val patrimonyCode: String,
+    val patrimonyCode: String = "",
     val identification: String,
     val type: AssetType,
-    val manufacturer: String,
-    val model: String,
+    val manufacturer: String = "",
+    val model: String = "",
     val serialNumber: String? = null,
-    val location: String,
-    val responsibleName: String,
-    val conditionState: AssetCondition,
-    val status: AssetStatus,
+    val sector: String = "",
+    val location: String = "",
+    val ipAddress: String = "",
+    val responsibleName: String = "",
+    val specsSummary: String = "",
+    val conditionState: AssetCondition = AssetCondition.BOM,
+    val status: AssetStatus = AssetStatus.ATIVO,
     val warrantyUntil: String? = null,
     val notes: String = "",
     val createdAt: String = ""
-)
+) {
+    val displayPatrimony: String
+        get() = patrimonyCode.ifBlank { "Sem patrimônio" }
+
+    val displayPlace: String
+        get() = listOf(sector.trim(), location.trim())
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString(" • ")
+            .ifBlank { "Seção não informada" }
+}
 
 enum class MaintenanceType(val apiValue: String) {
     PREVENTIVA("Preventiva"),
