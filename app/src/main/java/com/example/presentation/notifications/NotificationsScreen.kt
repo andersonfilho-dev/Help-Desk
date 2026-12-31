@@ -36,7 +36,6 @@ import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -108,10 +107,11 @@ private enum class AnnouncementScope(val apiValue: String, val label: String) {
 @Composable
 fun NotificationsScreen(
     uiState: HelpDeskUiState,
+    embeddedInCentral: Boolean = false,
     onMarkRead: (String) -> Unit,
     onMarkAllRead: () -> Unit,
     onClearRead: () -> Unit,
-    onRefresh: () -> Unit,
+    onRefresh: () -> Unit = {},
     onOpenTicket: (String) -> Unit,
     onOpenChatRoom: (String) -> Unit = {},
     onOpenAdmin: () -> Unit,
@@ -175,62 +175,87 @@ fun NotificationsScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                InstitutionalHeaderBand(
-                    title = "Notificações e Alertas",
-                    subtitle = if (uiState.unreadNotificationsCount > 0) {
-                        "${uiState.unreadNotificationsCount} alerta(s) aguardando leitura"
-                    } else {
-                        "Tudo em dia com as atualizações do 4º DSup"
-                    },
-                    badgeText = "CENTRAL PUSH • FCM",
-                    badgeColor = TechnicalCyan,
-                    trailingContent = {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color.White.copy(alpha = 0.12f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
-                            ) {
-                                IconButton(
-                                    onClick = onRefresh,
-                                    modifier = Modifier.testTag("refresh_notifications_button")
-                                ) {
-                                    Icon(Icons.Filled.Refresh, contentDescription = "Atualizar notificações", tint = Color.White)
-                                }
-                            }
-                            if (uiState.unreadNotificationsCount > 0) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = TechnicalCyan.copy(alpha = 0.22f),
-                                    border = BorderStroke(1.dp, TechnicalCyan.copy(alpha = 0.45f))
-                                ) {
-                                    IconButton(
-                                        onClick = onMarkAllRead,
-                                        modifier = Modifier.testTag("mark_all_read_button")
+                if (!embeddedInCentral) {
+                    InstitutionalHeaderBand(
+                        title = "Notificações e Alertas",
+                        subtitle = if (uiState.unreadNotificationsCount > 0) {
+                            "${uiState.unreadNotificationsCount} alerta(s) aguardando leitura"
+                        } else {
+                            "Tudo em dia com as atualizações do 4º DSup"
+                        },
+                        badgeText = "CENTRAL PUSH • FCM",
+                        badgeColor = TechnicalCyan,
+                        trailingContent = {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (uiState.unreadNotificationsCount > 0) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = TechnicalCyan.copy(alpha = 0.22f),
+                                        border = BorderStroke(1.dp, TechnicalCyan.copy(alpha = 0.45f))
                                     ) {
-                                        Icon(Icons.Filled.DoneAll, contentDescription = "Marcar todas como lidas", tint = Color.White)
+                                        IconButton(
+                                            onClick = onMarkAllRead,
+                                            modifier = Modifier.testTag("mark_all_read_button")
+                                        ) {
+                                            Icon(Icons.Filled.DoneAll, contentDescription = "Marcar todas como lidas", tint = Color.White)
+                                        }
                                     }
                                 }
-                            }
-                            if (hasReadNotifications) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = Color.White.copy(alpha = 0.12f),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
-                                ) {
-                                    IconButton(
-                                        onClick = onClearRead,
-                                        modifier = Modifier.testTag("clear_read_notifications_button")
+                                if (hasReadNotifications) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.White.copy(alpha = 0.12f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
                                     ) {
-                                        Icon(Icons.Filled.DeleteSweep, contentDescription = "Limpar notificações lidas", tint = Color.White)
+                                        IconButton(
+                                            onClick = onClearRead,
+                                            modifier = Modifier.testTag("clear_read_notifications_button")
+                                        ) {
+                                            Icon(Icons.Filled.DeleteSweep, contentDescription = "Limpar notificações lidas", tint = Color.White)
+                                        }
                                     }
                                 }
                             }
                         }
+                    )
+                } else if (uiState.unreadNotificationsCount > 0 || hasReadNotifications) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (uiState.unreadNotificationsCount > 0) {
+                                "${uiState.unreadNotificationsCount} não lido(s)"
+                            } else {
+                                "Alertas em dia"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (uiState.unreadNotificationsCount > 0) {
+                                TextButton(
+                                    onClick = onMarkAllRead,
+                                    modifier = Modifier.testTag("mark_all_read_button")
+                                ) {
+                                    Icon(Icons.Filled.DoneAll, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Text(" Marcar lidas", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            if (hasReadNotifications) {
+                                TextButton(
+                                    onClick = onClearRead,
+                                    modifier = Modifier.testTag("clear_read_notifications_button")
+                                ) {
+                                    Icon(Icons.Filled.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Text(" Limpar lidas", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
                     }
-                )
-
-                ConnectivityBanner(isOnline = uiState.isOnline, realtimeStatus = uiState.realtimeStatus)
+                }
 
                 if (!hasNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     Card(

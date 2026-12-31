@@ -35,7 +35,6 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Publish
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -44,7 +43,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -165,58 +163,36 @@ fun DashboardScreen(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = BrassGold.copy(alpha = 0.16f),
-                                    border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.45f))
-                                ) {
-                                    Text(
-                                        text = "HELP DESK — 4º DSup • STI",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = BrassGold,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
-                                    )
-                                }
-                                Text(
-                                    text = "Olá, ${profile.displayName}",
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${profile.identityDetail} • ${profile.role.label}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.80f)
-                                )
-                            }
                             Surface(
-                                shape = CircleShape,
-                                color = Color.White.copy(alpha = 0.12f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
+                                shape = RoundedCornerShape(999.dp),
+                                color = BrassGold.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.45f))
                             ) {
-                                IconButton(
-                                    onClick = onRefresh,
-                                    modifier = Modifier.testTag("dashboard_refresh_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Refresh,
-                                        contentDescription = stringResource(R.string.cd_refresh),
-                                        tint = Color.White
-                                    )
-                                }
+                                Text(
+                                    text = "HELP DESK — 4º DSup • STI",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = BrassGold,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
+                                )
                             }
+                            Text(
+                                text = "Olá, ${profile.displayName}",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${profile.identityDetail} • ${profile.role.label}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.80f)
+                            )
                         }
 
                         if (uiState.isRefreshing) {

@@ -33,6 +33,11 @@ sealed interface UpdateDownloadState {
     data class Error(val message: String) : UpdateDownloadState
 }
 
+data class RemoteApkCheckResult(
+    val sizeBytes: Long,
+    val sha256Hex: String
+)
+
 /**
  * Gerencia verificação de integridade, download em cache com progresso em tempo real,
  * abertura segura da atualização via navegador/instalador do sistema (sem permissões restritas)
@@ -153,6 +158,59 @@ class AppUpdateManager(
             }
         }.onFailure {
             runCatching { targetFile.delete() }
+        }
+    }
+
+    suspend fun verifyRemoteApk(downloadUrl: String): Result<RemoteApkCheckResult> = withContext(Dispatchers.IO) {
+        if (!AppUpdatePolicy.isSafeDownloadUrl(downloadUrl)) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Link inválido. Informe uma URL HTTPS direta para o APK.")
+            )
+        }
+        val request = Request.Builder()
+            .url(downloadUrl.trim())
+            .header("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
+            .build()
+
+        runCatching {
+            okHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("Servidor retornou HTTP ${response.code} ao verificar o APK.")
+                }
+                val body = response.body ?: throw IllegalStateException("Resposta vazia ao verificar o link.")
+                val digest = MessageDigest.getInstance("SHA-256")
+                val buffer = ByteArray(16 * 1024)
+                val headerBytes = ByteArray(4)
+                var headerFilled = 0
+                var headerChecked = false
+                var totalRead = 0L
+
+                body.byteStream().use { input ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        if (!headerChecked) {
+                            val needed = 4 - headerFilled
+                            val toCopy = minOf(read, needed)
+                            System.arraycopy(buffer, 0, headerBytes, headerFilled, toCopy)
+                            headerFilled += toCopy
+                            if (headerFilled == 4) {
+                                if (!isValidApkZipHeader(headerBytes)) {
+                                    throw IllegalStateException("O link informado não aponta para um arquivo APK válido.")
+                                }
+                                headerChecked = true
+                            }
+                        }
+                        digest.update(buffer, 0, read)
+                        totalRead += read
+                    }
+                }
+                if (totalRead < 4L || !headerChecked) {
+                    throw IllegalStateException("Arquivo APK vazio ou corrompido.")
+                }
+                val shaHex = digest.digest().joinToString("") { "%02x".format(it) }
+                RemoteApkCheckResult(sizeBytes = totalRead, sha256Hex = shaHex)
+            }
         }
     }
 

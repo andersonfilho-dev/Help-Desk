@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -35,6 +36,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -67,6 +69,7 @@ import com.example.domain.model.MaintenanceRecord
 import com.example.domain.model.Ticket
 import com.example.domain.model.UserProfile
 import com.example.presentation.HelpDeskUiState
+import com.example.presentation.inventory.AssetQrLabelDialog
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.TechnicalCyan
 
@@ -327,6 +330,8 @@ private fun ReadOnlyAssetDetailDialog(
     onOpenTicket: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var showQrLabel by remember { mutableStateOf(false) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -376,6 +381,19 @@ private fun ReadOnlyAssetDetailDialog(
                         Text("${asset.type.responsibleLabel}: ${asset.responsibleName.ifBlank { "Disponível / Seção" }}", style = MaterialTheme.typography.bodySmall)
                         Text("Situação: ${asset.status.apiValue} (${asset.conditionState.apiValue})", style = MaterialTheme.typography.bodySmall)
                     }
+                }
+
+                OutlinedButton(
+                    onClick = { showQrLabel = true },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("my_equipment_qr_button")
+                ) {
+                    Icon(Icons.Filled.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("Ver Etiqueta QR")
                 }
 
                 HorizontalDivider()
@@ -445,4 +463,11 @@ private fun ReadOnlyAssetDetailDialog(
             TextButton(onClick = onDismiss) { Text("Fechar") }
         }
     )
+
+    if (showQrLabel) {
+        AssetQrLabelDialog(
+            asset = asset,
+            onDismiss = { showQrLabel = false }
+        )
+    }
 }

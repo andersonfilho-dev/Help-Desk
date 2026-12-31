@@ -6,6 +6,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,16 +22,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Engineering
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,6 +46,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -77,12 +86,15 @@ import com.example.domain.model.Ticket
 import com.example.domain.model.TicketStatus
 import com.example.domain.model.UserRole
 import com.example.domain.policy.RbacPolicy
+import com.example.domain.policy.TicketAgingPolicy
 import com.example.presentation.HelpDeskUiState
 import com.example.presentation.chat.ChatComposerBar
 import com.example.presentation.chat.ChatMessageBubble
 import com.example.ui.theme.BrassGold
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.StatusCritical
+import com.example.ui.theme.StatusInProgress
+import com.example.ui.theme.StatusResolved
 import com.example.ui.theme.StatusWaiting
 import com.example.ui.theme.TechnicalCyan
 
@@ -214,9 +226,22 @@ fun TicketDetailScreen(
                 AccentStatusCard(
                     accentColor = ticketStatusColor(ticket.status)
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val agingBadge = remember(ticket.id, ticket.status, ticket.openedAt) {
+                        TicketAgingPolicy.compute(ticket)
+                    }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         StatusPill(ticket.status.label, ticketStatusColor(ticket.status))
                         StatusPill(ticket.priority.label, ticketPriorityColor(ticket.priority))
+                        if (agingBadge != null) {
+                            StatusPill(
+                                text = agingBadge.label,
+                                color = if (agingBadge.isUrgent) StatusCritical else StatusWaiting,
+                                monospace = true
+                            )
+                        }
                     }
                     Text(ticket.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text(ticket.description, style = MaterialTheme.typography.bodyMedium)
@@ -253,6 +278,62 @@ fun TicketDetailScreen(
                     ticket = ticket,
                     history = uiState.selectedTicketHistory
                 )
+            }
+
+            if (ticket.requesterId == profile.id && ticket.status == TicketStatus.RESOLVIDO) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = StatusResolved.copy(alpha = 0.08f)),
+                        border = BorderStroke(1.dp, StatusResolved.copy(alpha = 0.55f)),
+                        modifier = Modifier.testTag("requester_resolution_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            SectionHeader(
+                                title = "Atendimento concluído pela STI",
+                                subtitle = "Confirme se o problema foi resolvido ou reabra o chamado.",
+                                accentColor = StatusResolved
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        onUpdateStatus(ticket, TicketStatus.ENCERRADO, ticket.solutionApplied)
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = StatusResolved),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("confirm_close_ticket_button")
+                                ) {
+                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Confirmar", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        onUpdateStatus(ticket, TicketStatus.ABERTO, ticket.solutionApplied)
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("reopen_ticket_button")
+                                ) {
+                                    Icon(Icons.Filled.Replay, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Reabrir", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             if (RbacPolicy.canAttendTickets(profile)) {
@@ -306,6 +387,101 @@ fun TicketDetailScreen(
                                             }
                                         }
                                     }
+                                }
+                            }
+
+                            // 1-tap progression actions
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (ticket.status == TicketStatus.ABERTO || ticket.status == TicketStatus.AGUARDANDO_ATENDIMENTO) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            if (ticket.assignedTechnicianId != profile.id) {
+                                                onAssignTechnician(ticket, profile.id, profile.displayName)
+                                            }
+                                            onUpdateStatus(ticket, TicketStatus.EM_ANDAMENTO, solutionText.ifBlank { null })
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.testTag("quick_start_ticket_button")
+                                    ) {
+                                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp), tint = StatusInProgress)
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Assumir e Iniciar")
+                                    }
+                                }
+                                if (ticket.status == TicketStatus.EM_ANDAMENTO) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            onUpdateStatus(ticket, TicketStatus.AGUARDANDO_USUARIO, solutionText.ifBlank { null })
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.testTag("quick_wait_user_button")
+                                    ) {
+                                        Icon(Icons.Filled.PauseCircle, contentDescription = null, modifier = Modifier.size(18.dp), tint = StatusWaiting)
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Aguardar Usuário")
+                                    }
+                                }
+                                if (ticket.status == TicketStatus.AGUARDANDO_USUARIO || ticket.status == TicketStatus.AGUARDANDO_TERCEIRO) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            onUpdateStatus(ticket, TicketStatus.EM_ANDAMENTO, solutionText.ifBlank { null })
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.testTag("quick_resume_ticket_button")
+                                    ) {
+                                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp), tint = StatusInProgress)
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Retomar")
+                                    }
+                                }
+                                if (!ticket.status.isClosedOrDone && ticket.status != TicketStatus.RESOLVIDO) {
+                                    Button(
+                                        onClick = {
+                                            onUpdateStatus(ticket, TicketStatus.RESOLVIDO, solutionText.ifBlank { null })
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = StatusResolved),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.testTag("quick_resolve_ticket_button")
+                                    ) {
+                                        Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Marcar Resolvido")
+                                    }
+                                }
+                            }
+
+                            val quickSolutions = remember {
+                                listOf(
+                                    "Reconfigurado na rede",
+                                    "Atualizado / reiniciado",
+                                    "Substituído equipamento",
+                                    "Orientação ao usuário",
+                                    "Aguardando peça"
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                quickSolutions.forEach { preset ->
+                                    AssistChip(
+                                        onClick = {
+                                            val current = solutionText.trim()
+                                            solutionText = when {
+                                                current.isBlank() -> preset
+                                                current.contains(preset, ignoreCase = true) -> current
+                                                else -> "$current · $preset"
+                                            }
+                                        },
+                                        label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
+                                    )
                                 }
                             }
 

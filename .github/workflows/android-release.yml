@@ -5,12 +5,21 @@ on:
     branches: [ "main", "master" ]
   workflow_dispatch:
     inputs:
+      version_name:
+        description: "Nome da versão (ex.: 2.1). Deixe vazio para gerar automático."
+        required: false
+        default: ""
       release_notes:
         description: "Notas desta atualização (exibidas no app)"
         required: false
         default: "Melhorias e correções no HELP DESK — 4º DSup."
       mandatory:
         description: "Marcar atualização como obrigatória?"
+        required: false
+        type: boolean
+        default: false
+      publish_immediately:
+        description: "Publicar direto para todos os aparelhos? (desmarque para deixar como rascunho ao Admin)"
         required: false
         type: boolean
         default: false
@@ -37,11 +46,7 @@ jobs:
 
       - name: Prepare .env for Secrets Gradle Plugin
         run: |
-          if [ -n "${{ secrets.SUPABASE_URL }}" ] && [ -n "${{ secrets.SUPABASE_ANON_KEY }}" ]; then
-            printf "SUPABASE_URL=%s\nSUPABASE_ANON_KEY=%s\n" \
-              "${{ secrets.SUPABASE_URL }}" "${{ secrets.SUPABASE_ANON_KEY }}" > .env
-          elif [ -f .env.example ]; then
-            echo "::warning::Secrets SUPABASE_URL e/ou SUPABASE_ANON_KEY não configurados no GitHub. Usando .env.example."
+          if [ -f .env.example ]; then
             cp .env.example .env
           fi
 
@@ -54,9 +59,14 @@ jobs:
       - name: Compute build version
         id: ver
         run: |
-          VERSION_CODE=$((GITHUB_RUN_NUMBER + 1))
-          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
-          TAG="v${VERSION_NAME}"
+          VERSION_CODE=$((GITHUB_RUN_NUMBER + 4))
+          RAW_NAME="${{ github.event.inputs.version_name }}"
+          if [ -n "$RAW_NAME" ]; then
+            VERSION_NAME="$RAW_NAME"
+          else
+            VERSION_NAME="2.${GITHUB_RUN_NUMBER}"
+          fi
+          TAG="v${VERSION_NAME}-b${VERSION_CODE}"
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
@@ -76,7 +86,7 @@ jobs:
             echo "APK não encontrado!"
             exit 1
           fi
-          TARGET_NAME="helpdesk-4dsup-${{ steps.ver.outputs.tag }}.apk"
+          TARGET_NAME="HelpDesk-4DSup-v${{ steps.ver.outputs.version_name }}-build${{ steps.ver.outputs.version_code }}.apk"
           cp "$APK_PATH" "$TARGET_NAME"
           SHA256=$(sha256sum "$TARGET_NAME" | awk '{print $1}')
           echo "file=${TARGET_NAME}" >> "$GITHUB_OUTPUT"
@@ -94,54 +104,70 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
-          name: "HELP DESK 4º DSup ${{ steps.ver.outputs.tag }}"
+          name: "HELP DESK 4º DSup v${{ steps.ver.outputs.version_name }} (build ${{ steps.ver.outputs.version_code }})"
           body: |
-            ${{ github.event.inputs.release_notes || github.event.head_commit.message || 'Atualização automática do HELP DESK — 4º DSup.' }}
+            ${{ github.event.inputs.release_notes || github.event.head_commit.message || 'Atualização do HELP DESK — 4º DSup.' }}
 
             **Build:** ${{ steps.ver.outputs.version_code }}
             **SHA-256:** `${{ steps.apk.outputs.sha256 }}`
           files: ${{ steps.apk.outputs.file }}
 
-      - name: Warn if Supabase auto-update secrets are missing
-        if: ${{ secrets.SUPABASE_URL == '' || secrets.SUPABASE_SERVICE_ROLE_KEY == '' }}
+      - name: Warn if Firebase release staging secret is missing
+        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON == '' }}
         run: |
-          echo "::warning::Atualização automática no celular NÃO foi disparada porque os secrets SUPABASE_URL e/ou SUPABASE_SERVICE_ROLE_KEY não estão configurados em Settings > Secrets and variables > Actions no GitHub."
+          echo "::warning::Release criada no GitHub, mas o registro automático no Firestore (app_releases) foi ignorado porque o secret FIREBASE_SERVICE_ACCOUNT_JSON não está configurado."
 
-      - name: Notify Supabase app_releases (automatic push to phones)
-        if: ${{ secrets.SUPABASE_URL != '' && secrets.SUPABASE_SERVICE_ROLE_KEY != '' }}
+      - name: Stage release in Firebase Firestore app_releases
+        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON != '' }}
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          FIREBASE_SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          FIRESTORE_DATABASE_ID: "ai-studio-android-helpdesk-8ba38f09-5b3e-4cf1-bf64-fa20ea88ea6d"
           VERSION_CODE: ${{ steps.ver.outputs.version_code }}
           VERSION_NAME: ${{ steps.ver.outputs.version_name }}
           DOWNLOAD_URL: "https://github.com/${{ github.repository }}/releases/download/${{ steps.ver.outputs.tag }}/${{ steps.apk.outputs.file }}"
           RELEASE_NOTES: ${{ github.event.inputs.release_notes || github.event.head_commit.message || 'Nova atualização disponível.' }}
           IS_MANDATORY: ${{ github.event.inputs.mandatory || 'false' }}
+          IS_PUBLISHED: ${{ github.event.inputs.publish_immediately || 'false' }}
           SHA256: ${{ steps.apk.outputs.sha256 }}
         run: |
+          python3 -m pip install --quiet google-auth requests
           python3 - <<'PY'
-          import json, os, urllib.request
-          url = os.environ["SUPABASE_URL"].rstrip("/") + "/rest/v1/app_releases"
-          payload = json.dumps({
-              "version_code": int(os.environ["VERSION_CODE"]),
-              "version_name": os.environ["VERSION_NAME"],
-              "download_url": os.environ["DOWNLOAD_URL"],
-              "release_notes": os.environ["RELEASE_NOTES"][:500],
-              "is_mandatory": os.environ["IS_MANDATORY"].lower() == "true",
-              "is_active": True,
-              "sha256_checksum": os.environ["SHA256"]
-          }).encode("utf-8")
-          req = urllib.request.Request(
-              url,
-              data=payload,
-              headers={
-                  "apikey": os.environ["SUPABASE_SERVICE_ROLE_KEY"],
-                  "Authorization": "Bearer " + os.environ["SUPABASE_SERVICE_ROLE_KEY"],
-                  "Content-Type": "application/json",
-                  "Prefer": "return=minimal"
-              },
-              method="POST"
+          import datetime, json, os, requests
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import Request
+
+          sa_info = json.loads(os.environ["FIREBASE_SA_JSON"])
+          project_id = sa_info["project_id"]
+          creds = service_account.Credentials.from_service_account_info(
+              sa_info,
+              scopes=["https://www.googleapis.com/auth/datastore"]
           )
-          with urllib.request.urlopen(req, timeout=20) as resp:
-              print("Supabase app_releases HTTP", resp.status)
+          creds.refresh(Request())
+
+          db_id = os.environ["FIRESTORE_DATABASE_ID"]
+          vcode = int(os.environ["VERSION_CODE"])
+          doc_id = f"v_{vcode}"
+          url = f"https://firestore.googleapis.com/v1/projects/{project_id}/databases/{db_id}/documents/app_releases/{doc_id}"
+          now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          payload = {
+              "fields": {
+                  "versionCode": {"integerValue": str(vcode)},
+                  "versionName": {"stringValue": os.environ["VERSION_NAME"]},
+                  "downloadUrl": {"stringValue": os.environ["DOWNLOAD_URL"]},
+                  "releaseNotes": {"stringValue": os.environ["RELEASE_NOTES"][:500]},
+                  "mandatory": {"booleanValue": os.environ["IS_MANDATORY"].lower() == "true"},
+                  "published": {"booleanValue": os.environ["IS_PUBLISHED"].lower() == "true"},
+                  "sha256Checksum": {"stringValue": os.environ["SHA256"].lower()},
+                  "publishedAt": {"timestampValue": now_iso}
+              }
+          }
+          resp = requests.patch(
+              url,
+              json=payload,
+              headers={"Authorization": f"Bearer {creds.token}"},
+              timeout=25
+          )
+          resp.raise_for_status()
+          print("Firestore app_releases staged:", doc_id, "HTTP", resp.status_code)
           PY

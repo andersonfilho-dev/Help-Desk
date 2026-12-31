@@ -52,9 +52,12 @@ import com.example.domain.model.Ticket
 import com.example.domain.model.TicketPriority
 import com.example.domain.model.TicketStatus
 import com.example.domain.policy.RbacPolicy
+import com.example.domain.policy.TicketAgingPolicy
 import com.example.presentation.HelpDeskUiState
 import com.example.ui.theme.BrassGold
 import com.example.ui.theme.JetBrainsMono
+import com.example.ui.theme.StatusCritical
+import com.example.ui.theme.StatusWaiting
 import com.example.ui.theme.TechnicalCyan
 
 enum class TicketFilterBucket(val label: String) {
@@ -256,6 +259,9 @@ private fun TicketListCard(
     val isCommandPriority = !isStandardUser && ticket.requesterRank.isCommandPriority && !ticket.status.isClosedOrDone
     val statusColor = ticketStatusColor(ticket.status)
     val accent = if (isCommandPriority) BrassGold else statusColor
+    val agingBadge = remember(ticket.id, ticket.status, ticket.openedAt) {
+        TicketAgingPolicy.compute(ticket)
+    }
 
     AccentStatusCard(
         accentColor = accent,
@@ -270,7 +276,8 @@ private fun TicketListCard(
         ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
             ) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
@@ -291,7 +298,19 @@ private fun TicketListCard(
                     )
                 }
             }
-            StatusPill(text = ticket.status.label, color = statusColor)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (agingBadge != null) {
+                    StatusPill(
+                        text = agingBadge.label,
+                        color = if (agingBadge.isUrgent) StatusCritical else StatusWaiting,
+                        monospace = true
+                    )
+                }
+                StatusPill(text = ticket.status.label, color = statusColor)
+            }
         }
         Text(
             text = ticket.title,

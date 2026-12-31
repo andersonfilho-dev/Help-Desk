@@ -30,6 +30,8 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -37,6 +39,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -72,6 +75,7 @@ import com.example.core.designsystem.InstitutionalHeaderBand
 import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.assetStatusColor
 import com.example.core.format.DateFormatters
+import com.example.core.qr.AssetQrCodec
 import com.example.domain.model.AccountStatus
 import com.example.domain.model.Asset
 import com.example.domain.model.AssetCondition
@@ -109,8 +113,11 @@ fun InventoryScreen(
     var query by remember { mutableStateOf("") }
     var selectedType by remember { mutableStateOf<AssetType?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
+    var prefillPatrimony by remember { mutableStateOf("") }
     var editingAsset by remember { mutableStateOf<Asset?>(null) }
     var selectedAssetId by remember { mutableStateOf<String?>(null) }
+    var qrLabelAsset by remember { mutableStateOf<Asset?>(null) }
+    var showQrScanner by remember { mutableStateOf(false) }
 
     val filtered = remember(uiState.assets, query, selectedType) {
         uiState.assets.filter { a ->
@@ -168,12 +175,29 @@ fun InventoryScreen(
                         )
                     }
                 )
-                ClearableSearchField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = "Buscar nome, patrimônio, IP, seção ou responsável...",
-                    modifier = Modifier.testTag("inventory_search_input")
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ClearableSearchField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = "Buscar nome, patrimônio, IP, seção...",
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("inventory_search_input")
+                    )
+                    FilledTonalIconButton(
+                        onClick = { showQrScanner = true },
+                        modifier = Modifier.testTag("inventory_scan_qr_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.QrCodeScanner,
+                            contentDescription = stringResource(R.string.cd_scan_qr)
+                        )
+                    }
+                }
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -216,13 +240,18 @@ fun InventoryScreen(
     if (showCreateDialog) {
         AssetFormDialog(
             initialAsset = null,
+            prefillPatrimony = prefillPatrimony,
             sectors = uiState.sectors,
             profiles = uiState.allProfiles,
             isLoading = uiState.isLoading,
-            onDismiss = { showCreateDialog = false },
+            onDismiss = {
+                showCreateDialog = false
+                prefillPatrimony = ""
+            },
             onSubmit = { pat, id, type, mfg, mod, serial, sec, loc, ip, resp, specs, cond, status, war, notes ->
                 onCreateAsset(pat, id, type, mfg, mod, serial, sec, loc, ip, resp, specs, cond, status, war, notes) {
                     showCreateDialog = false
+                    prefillPatrimony = ""
                 }
             }
         )
@@ -231,6 +260,7 @@ fun InventoryScreen(
     editingAsset?.let { target ->
         AssetFormDialog(
             initialAsset = target,
+            prefillPatrimony = "",
             sectors = uiState.sectors,
             profiles = uiState.allProfiles,
             isLoading = uiState.isLoading,
@@ -254,9 +284,38 @@ fun InventoryScreen(
             maintenanceHistory = history,
             canManage = canManage,
             onEdit = { editingAsset = asset },
+            onShowQrLabel = { qrLabelAsset = asset },
             onUpdateStatus = onUpdateAssetStatus,
             onCreateMaintenance = onCreateMaintenance,
             onDismiss = { selectedAssetId = null }
+        )
+    }
+
+    qrLabelAsset?.let { asset ->
+        AssetQrLabelDialog(
+            asset = asset,
+            onDismiss = { qrLabelAsset = null }
+        )
+    }
+
+    if (showQrScanner) {
+        QrScannerDialog(
+            onCodeScanned = { rawCode ->
+                showQrScanner = false
+                val matched = AssetQrCodec.resolveAsset(rawCode, uiState.assets)
+                if (matched != null) {
+                    selectedAssetId = matched.id
+                } else {
+                    val code = AssetQrCodec.extractSearchFallback(rawCode)
+                    if (canManage) {
+                        prefillPatrimony = code
+                        showCreateDialog = true
+                    } else {
+                        query = code
+                    }
+                }
+            },
+            onDismiss = { showQrScanner = false }
         )
     }
 }
@@ -333,6 +392,7 @@ private fun AssetCard(asset: Asset, onClick: () -> Unit) {
 @Composable
 private fun AssetFormDialog(
     initialAsset: Asset?,
+    prefillPatrimony: String,
     sectors: List<SectorOption>,
     profiles: List<UserProfile>,
     isLoading: Boolean,
@@ -345,7 +405,9 @@ private fun AssetFormDialog(
     val isEditing = initialAsset != null
     var type by remember(initialAsset) { mutableStateOf(initialAsset?.type ?: AssetType.DESKTOP) }
     var identification by remember(initialAsset) { mutableStateOf(initialAsset?.identification.orEmpty()) }
-    var patrimony by remember(initialAsset) { mutableStateOf(initialAsset?.patrimonyCode.orEmpty()) }
+    var patrimony by remember(initialAsset, prefillPatrimony) {
+        mutableStateOf(initialAsset?.patrimonyCode ?: prefillPatrimony)
+    }
     var sector by remember(initialAsset) { mutableStateOf(initialAsset?.sector.orEmpty()) }
     var location by remember(initialAsset) { mutableStateOf(initialAsset?.location.orEmpty()) }
     var ipAddress by remember(initialAsset) { mutableStateOf(initialAsset?.ipAddress.orEmpty()) }
@@ -747,6 +809,7 @@ private fun AssetDetailDialog(
     maintenanceHistory: List<com.example.domain.model.MaintenanceRecord>,
     canManage: Boolean,
     onEdit: () -> Unit,
+    onShowQrLabel: () -> Unit,
     onUpdateStatus: (String, AssetStatus, AssetCondition) -> Unit,
     onCreateMaintenance: (Asset, MaintenanceType, String, MaintenanceStatus, String, String, String, () -> Unit) -> Unit,
     onDismiss: () -> Unit
@@ -803,6 +866,17 @@ private fun AssetDetailDialog(
                 }
                 if (asset.notes.isNotBlank()) {
                     Text("Observações: ${asset.notes}", style = MaterialTheme.typography.bodySmall)
+                }
+
+                OutlinedButton(
+                    onClick = onShowQrLabel,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("asset_qr_label_button")
+                ) {
+                    Icon(Icons.Filled.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Gerar Etiqueta QR")
                 }
 
                 if (canManage) {

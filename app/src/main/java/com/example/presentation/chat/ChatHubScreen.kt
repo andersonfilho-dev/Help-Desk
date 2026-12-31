@@ -2,7 +2,6 @@ package com.example.presentation.chat
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,19 +25,17 @@ import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,7 +55,6 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.designsystem.AccentStatusCard
 import com.example.core.designsystem.ClearableSearchField
-import com.example.core.designsystem.ConnectivityBanner
 import com.example.core.designsystem.EmptyStatePanel
 import com.example.core.designsystem.IconBadge
 import com.example.core.designsystem.InstitutionalHeaderBand
@@ -76,7 +72,6 @@ import com.example.ui.theme.BrassGold
 import com.example.ui.theme.NavyHeroBottom
 import com.example.ui.theme.NavyHeroTop
 import com.example.ui.theme.StatusResolved
-import com.example.ui.theme.StatusWaiting
 import com.example.ui.theme.TechnicalCyan
 
 enum class ChatHubFilter(val label: String) {
@@ -89,7 +84,8 @@ enum class ChatHubFilter(val label: String) {
 @Composable
 fun ChatHubScreen(
     uiState: HelpDeskUiState,
-    onRefresh: () -> Unit,
+    embeddedInCentral: Boolean = false,
+    onRefresh: () -> Unit = {},
     onOpenChatRoom: (String) -> Unit,
     onOpenTicketChat: (String) -> Unit,
     onOpenDefaultStiTeamRoom: () -> Unit,
@@ -165,136 +161,20 @@ fun ChatHubScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            InstitutionalHeaderBand(
-                title = "Central de Chats",
-                subtitle = if (isStaff) {
-                    "Chamados, Plantão STI direto e sala interna da equipe"
-                } else {
-                    "Converse em tempo real com a equipe STI e nos seus chamados"
-                },
-                trailingContent = {
-                    IconButton(onClick = onRefresh, modifier = Modifier.testTag("chat_hub_refresh_button")) {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = stringResource(R.string.cd_refresh),
-                            tint = Color.White
-                        )
-                    }
-                }
-            )
-        }
-
-        item {
-            ConnectivityBanner(isOnline = uiState.isOnline, realtimeStatus = uiState.realtimeStatus)
-        }
-
-        // Card de destaque conforme o perfil
-        item {
-            if (isStaff) {
-                Card(
-                    onClick = onOpenDefaultStiTeamRoom,
-                    shape = RoundedCornerShape(20.dp),
-                    border = BorderStroke(1.2.dp, BrassGold.copy(alpha = 0.55f)),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("chat_open_sti_team_banner")
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Brush.horizontalGradient(listOf(NavyHeroTop, NavyHeroBottom)))
-                            .padding(16.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            IconBadge(
-                                icon = Icons.Filled.Groups,
-                                tint = BrassGold,
-                                containerSize = 44.dp,
-                                iconSize = 24.dp,
-                                shape = RoundedCornerShape(13.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Sala Interna — Equipe STI",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = "Canal privado para técnicos e administradores coordenarem plantões e atendimentos.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.80f)
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = null,
-                                tint = BrassGold
-                            )
-                        }
-                    }
-                }
-            } else if (canCreateSupport) {
-                Card(
-                    onClick = { showNewSupportDialog = true },
-                    shape = RoundedCornerShape(20.dp),
-                    border = BorderStroke(1.2.dp, TechnicalCyan.copy(alpha = 0.45f)),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("chat_new_support_banner")
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Brush.horizontalGradient(listOf(NavyHeroTop, NavyHeroBottom)))
-                            .padding(16.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            IconBadge(
-                                icon = Icons.Filled.SupportAgent,
-                                tint = TechnicalCyan,
-                                containerSize = 44.dp,
-                                iconSize = 24.dp,
-                                shape = RoundedCornerShape(13.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Falar com o Plantão STI",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = "Tire dúvidas rápidas ou peça orientação direta antes de abrir um chamado.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.80f)
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = null,
-                                tint = TechnicalCyan
-                            )
-                        }
-                    }
-                }
+        if (!embeddedInCentral) {
+            item {
+                InstitutionalHeaderBand(
+                    title = "Chats STI",
+                    subtitle = "Converse em tempo real com a equipe STI e nos seus chamados",
+                    badgeText = "HELP DESK • 4º DSup",
+                    badgeColor = BrassGold
+                )
             }
         }
 
-        // Busca, chips de filtro + Ações de criação
+        // Busca + filtros + atalho contextual único (sem duplicar banners e botões)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ClearableSearchField(
@@ -325,143 +205,218 @@ fun ChatHubScreen(
                     }
                 }
 
-                if (canCreateSupport || isStaff) {
+                if (isStaff) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (canCreateSupport) {
-                            Button(
-                                onClick = { showNewSupportDialog = true },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("chat_create_support_button")
-                            ) {
-                                Icon(Icons.Filled.AddComment, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Novo Plantão STI", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
+                        Button(
+                            onClick = onOpenDefaultStiTeamRoom,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("chat_open_sti_team_banner")
+                        ) {
+                            Icon(Icons.Filled.Groups, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Plantão Equipe STI", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        if (isStaff) {
-                            OutlinedButton(
-                                onClick = { showNewTeamRoomDialog = true },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("chat_create_team_button")
-                            ) {
-                                Icon(Icons.Filled.Groups, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Nova Sala STI", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
+                        FilledTonalButton(
+                            onClick = { showNewTeamRoomDialog = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("chat_create_team_button")
+                        ) {
+                            Icon(Icons.Filled.AddComment, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Nova Sala", maxLines = 1)
                         }
                     }
-                }
-            }
-        }
-
-        // 1) Salas Internas da Equipe STI (Staff only)
-        if (isStaff && (selectedFilter == ChatHubFilter.ALL || selectedFilter == ChatHubFilter.STI_TEAM)) {
-            item {
-                SectionHeader(
-                    title = "Equipe STI (${teamRooms.size})",
-                    subtitle = "Conversas privadas da equipe técnica e administrativa",
-                    accentColor = BrassGold
-                )
-            }
-            if (teamRooms.isEmpty()) {
-                item {
+                } else if (canCreateSupport) {
                     Card(
-                        onClick = onOpenDefaultStiTeamRoom,
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.45f)),
-                        modifier = Modifier.fillMaxWidth()
+                        onClick = { showNewSupportDialog = true },
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, TechnicalCyan.copy(alpha = 0.45f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("chat_new_support_banner")
                     ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Brush.horizontalGradient(listOf(NavyHeroTop, NavyHeroBottom)))
+                                .padding(14.dp)
                         ) {
-                            IconBadge(icon = Icons.Filled.Groups, tint = BrassGold)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Iniciar Plantão Geral — Equipe STI", fontWeight = FontWeight.Bold)
-                                Text(
-                                    "Toque para abrir a sala principal da equipe técnica.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                IconBadge(
+                                    icon = Icons.Filled.SupportAgent,
+                                    tint = TechnicalCyan,
+                                    containerSize = 40.dp,
+                                    iconSize = 20.dp,
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Falar com o Plantão STI",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = "Atendimento rápido direto com um técnico online",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White.copy(alpha = 0.80f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = null,
+                                    tint = TechnicalCyan
                                 )
                             }
                         }
                     }
                 }
-            } else {
-                items(teamRooms, key = { "team_${it.id}" }) { room ->
-                    ChatRoomRowCard(
-                        room = room,
-                        accentColor = BrassGold,
-                        onClick = { onOpenChatRoom(room.id) }
-                    )
-                }
             }
         }
 
-        // 2) Plantão STI (Atendimento Direto)
-        if (selectedFilter == ChatHubFilter.ALL || selectedFilter == ChatHubFilter.SUPPORT_DESK) {
+        val showEmptyAll = selectedFilter == ChatHubFilter.ALL &&
+            teamRooms.isEmpty() &&
+            supportRooms.isEmpty() &&
+            ticketConversations.isEmpty()
+
+        if (showEmptyAll) {
             item {
-                SectionHeader(
-                    title = "Plantão STI (${supportRooms.size})",
-                    subtitle = "Atendimentos diretos entre solicitantes e equipe STI",
-                    accentColor = TechnicalCyan
+                EmptyStatePanel(
+                    title = "Nenhuma conversa ativa",
+                    subtitle = if (cleanQuery.isNotBlank()) {
+                        "Nenhum resultado encontrado para \"$cleanQuery\"."
+                    } else if (isStaff) {
+                        "Inicie o Plantão Equipe STI acima ou aguarde novos chamados e atendimentos diretos."
+                    } else {
+                        "Toque em 'Falar com o Plantão STI' acima para iniciar uma conversa direta."
+                    },
+                    actionLabel = if (cleanQuery.isNotBlank()) "Limpar busca" else null,
+                    onAction = if (cleanQuery.isNotBlank()) ({ searchQuery = "" }) else null
                 )
             }
-            if (supportRooms.isEmpty()) {
+        } else {
+            // 1) Salas Internas da Equipe STI (Staff only)
+            val showTeamSection = isStaff && (
+                selectedFilter == ChatHubFilter.STI_TEAM ||
+                    (selectedFilter == ChatHubFilter.ALL && teamRooms.isNotEmpty())
+                )
+            if (showTeamSection) {
                 item {
-                    EmptyStatePanel(
-                        title = "Nenhum chat direto no Plantão STI",
-                        subtitle = if (isStaff) {
-                            "Quando um usuário iniciar um atendimento rápido com a STI, ele aparecerá aqui."
+                    SectionHeader(
+                        title = "Equipe STI (${teamRooms.size})",
+                        subtitle = "Canais internos da equipe técnica e administrativa",
+                        accentColor = BrassGold
+                    )
+                }
+                if (teamRooms.isEmpty()) {
+                    item {
+                        EmptyStatePanel(
+                            title = "Nenhuma sala interna encontrada",
+                            subtitle = "Toque em 'Plantão Equipe STI' ou 'Nova Sala' para coordenar a equipe.",
+                            actionLabel = "Abrir Plantão Geral",
+                            onAction = onOpenDefaultStiTeamRoom
+                        )
+                    }
+                } else {
+                    items(teamRooms, key = { "team_${it.id}" }) { room ->
+                        ChatRoomRowCard(
+                            room = room,
+                            accentColor = BrassGold,
+                            onClick = { onOpenChatRoom(room.id) }
+                        )
+                    }
+                }
+            }
+
+            // 2) Plantão STI (Atendimento Direto)
+            val showSupportSection = selectedFilter == ChatHubFilter.SUPPORT_DESK ||
+                (selectedFilter == ChatHubFilter.ALL && supportRooms.isNotEmpty())
+            if (showSupportSection) {
+                item {
+                    SectionHeader(
+                        title = "Plantão STI (${supportRooms.size})",
+                        subtitle = "Atendimentos diretos com a equipe técnica",
+                        accentColor = TechnicalCyan,
+                        trailingContent = if (canCreateSupport && isStaff) {
+                            {
+                                OutlinedButton(
+                                    onClick = { showNewSupportDialog = true },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.testTag("chat_create_support_button")
+                                ) {
+                                    Text("+ Plantão", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
                         } else {
-                            "Toque em 'Novo Plantão STI' para conversar diretamente com um técnico."
-                        },
-                        actionLabel = if (canCreateSupport) "Iniciar Chat com a STI" else null,
-                        onAction = if (canCreateSupport) ({ showNewSupportDialog = true }) else null
+                            null
+                        }
                     )
                 }
-            } else {
-                items(supportRooms, key = { "support_${it.id}" }) { room ->
-                    ChatRoomRowCard(
-                        room = room,
-                        accentColor = if (room.status == ChatRoomStatus.OPEN) TechnicalCyan else MaterialTheme.colorScheme.outline,
-                        onClick = { onOpenChatRoom(room.id) }
-                    )
+                if (supportRooms.isEmpty()) {
+                    item {
+                        EmptyStatePanel(
+                            title = "Nenhum chat no Plantão STI",
+                            subtitle = if (isStaff) {
+                                "Atendimentos rápidos iniciados pelos usuários aparecerão aqui."
+                            } else {
+                                "Toque em 'Falar com o Plantão STI' para conversar diretamente com a equipe."
+                            },
+                            actionLabel = if (canCreateSupport) "Iniciar Chat com a STI" else null,
+                            onAction = if (canCreateSupport) ({ showNewSupportDialog = true }) else null
+                        )
+                    }
+                } else {
+                    items(supportRooms, key = { "support_${it.id}" }) { room ->
+                        ChatRoomRowCard(
+                            room = room,
+                            accentColor = if (room.status == ChatRoomStatus.OPEN) TechnicalCyan else MaterialTheme.colorScheme.outline,
+                            onClick = { onOpenChatRoom(room.id) }
+                        )
+                    }
                 }
             }
-        }
 
-        // 3) Chat dos Chamados (espelhados em tempo real)
-        if (selectedFilter == ChatHubFilter.ALL || selectedFilter == ChatHubFilter.TICKETS) {
-            item {
-                SectionHeader(
-                    title = "Conversas de Chamados (${ticketConversations.size})",
-                    subtitle = "Toque em um chamado para abrir o chat do atendimento",
-                    accentColor = MaterialTheme.colorScheme.primary
-                )
-            }
-            if (ticketConversations.isEmpty()) {
+            // 3) Chat dos Chamados
+            val showTicketsSection = selectedFilter == ChatHubFilter.TICKETS ||
+                (selectedFilter == ChatHubFilter.ALL && ticketConversations.isNotEmpty())
+            if (showTicketsSection) {
                 item {
-                    EmptyStatePanel(
-                        title = "Nenhum chamado disponível",
-                        subtitle = "Os chats vinculados aos chamados aparecerão aqui automaticamente."
+                    SectionHeader(
+                        title = "Conversas de Chamados (${ticketConversations.size})",
+                        subtitle = "Mensagens vinculadas diretamente aos atendimentos",
+                        accentColor = MaterialTheme.colorScheme.primary
                     )
                 }
-            } else {
-                items(ticketConversations.take(25), key = { "ticket_chat_${it.id}" }) { ticket ->
-                    TicketChatRowCard(
-                        ticket = ticket,
-                        onClick = { onOpenTicketChat(ticket.id) }
-                    )
+                if (ticketConversations.isEmpty()) {
+                    item {
+                        EmptyStatePanel(
+                            title = "Nenhum chamado disponível",
+                            subtitle = "Os chats dos chamados aparecerão aqui automaticamente."
+                        )
+                    }
+                } else {
+                    items(ticketConversations.take(25), key = { "ticket_chat_${it.id}" }) { ticket ->
+                        TicketChatRowCard(
+                            ticket = ticket,
+                            onClick = { onOpenTicketChat(ticket.id) }
+                        )
+                    }
                 }
             }
         }

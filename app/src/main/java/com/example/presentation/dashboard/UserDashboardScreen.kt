@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
@@ -38,7 +37,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -159,7 +157,6 @@ fun UserDashboardScreen(
         item {
             UserHeaderCard(
                 profile = profile,
-                onRefresh = onRefresh,
                 onOpenProfile = onOpenProfile
             )
         }
@@ -498,7 +495,6 @@ fun UserDashboardScreen(
 @Composable
 private fun UserHeaderCard(
     profile: UserProfile,
-    onRefresh: () -> Unit,
     onOpenProfile: () -> Unit
 ) {
     val greetingName = remember(profile.warName, profile.fullName) {
@@ -591,23 +587,6 @@ private fun UserHeaderCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                }
-
-                Surface(
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.10f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
-                ) {
-                    IconButton(
-                        onClick = onRefresh,
-                        modifier = Modifier.testTag("user_dashboard_refresh_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = stringResource(R.string.cd_refresh),
-                            tint = Color.White
-                        )
-                    }
                 }
             }
         }

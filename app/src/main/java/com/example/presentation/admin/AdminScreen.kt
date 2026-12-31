@@ -72,6 +72,7 @@ import com.example.domain.model.UserDevice
 import com.example.domain.model.UserProfile
 import com.example.domain.model.UserRole
 import com.example.domain.policy.RbacPolicy
+import com.example.presentation.AdminApkVerifyState
 import com.example.presentation.HelpDeskUiState
 import com.example.ui.theme.BrassGold
 import com.example.ui.theme.JetBrainsMono
@@ -99,6 +100,8 @@ fun AdminScreen(
         publishImmediately: Boolean,
         onSuccess: () -> Unit
     ) -> Unit,
+    onVerifyApkUrl: (String, (String) -> Unit) -> Unit = { _, _ -> },
+    onClearApkVerify: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val actor = uiState.currentProfile
@@ -235,11 +238,14 @@ fun AdminScreen(
                     ranks = uiState.rankCatalog,
                     latestRelease = uiState.latestRelease,
                     pendingDraftRelease = uiState.pendingDraftRelease,
+                    adminApkVerifyState = uiState.adminApkVerifyState,
                     isLoading = uiState.isLoading,
                     onAddSector = onAddSector,
                     onToggleSector = onToggleSector,
                     onDeleteSector = onDeleteSector,
                     onToggleRankActive = onToggleRankActive,
+                    onVerifyApkUrl = onVerifyApkUrl,
+                    onClearApkVerify = onClearApkVerify,
                     onPublishAppRelease = onPublishAppRelease
                 )
             } else {

@@ -6,6 +6,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,10 +20,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Assessment
@@ -40,7 +41,6 @@ import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Policy
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -52,6 +52,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -65,7 +66,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -89,7 +89,6 @@ import com.example.domain.policy.RbacPolicy
 import com.example.presentation.HelpDeskUiState
 import com.example.ui.theme.BrassGold
 import com.example.ui.theme.JetBrainsMono
-import com.example.ui.theme.NavyDeep
 import com.example.ui.theme.NavyElevated
 import com.example.ui.theme.NavyHeroBottom
 import com.example.ui.theme.NavyHeroTop
@@ -137,7 +136,7 @@ fun ProfileScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Hero Identity Banner
+        // 1) Hero Identity Card (clean single header, compact edit icon)
         item {
             ProfileHeroCard(
                 profile = profile,
@@ -145,14 +144,14 @@ fun ProfileScreen(
             )
         }
 
-        // Personal Operational Summary Strip
+        // 2) Quick Summary Strip
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 ProfileStatChip(
-                    label = "Meus Abertos",
+                    label = "Abertos",
                     value = ownOpenTickets.toString(),
                     icon = Icons.Filled.ConfirmationNumber,
                     accent = TechnicalCyan,
@@ -175,7 +174,7 @@ fun ProfileScreen(
             }
         }
 
-        // Structured Editable Information Card
+        // 3) Grouped Card: Identidade & Equipamentos
         item {
             Card(
                 shape = RoundedCornerShape(20.dp),
@@ -193,13 +192,13 @@ fun ProfileScreen(
                         trailingContent = {
                             FilledTonalButton(
                                 onClick = { showEditSheet = true },
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.testTag("profile_edit_button")
                             ) {
-                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Editar", style = MaterialTheme.typography.labelLarge)
+                                Text("Editar", style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     )
@@ -209,13 +208,13 @@ fun ProfileScreen(
                         label = if (profile.bond.requiresMilitaryRank) "Nome de guerra" else "Identificação",
                         value = profile.warName.ifBlank { profile.displayName }
                     )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                     ProfileInfoRow(
                         icon = Icons.Filled.Person,
                         label = "Nome completo",
                         value = profile.fullName
                     )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                     ProfileInfoRow(
                         icon = Icons.Filled.MilitaryTech,
                         label = if (profile.bond.requiresMilitaryRank) "Posto / Graduação" else "Vínculo funcional",
@@ -225,50 +224,174 @@ fun ProfileScreen(
                             profile.bond.label
                         }
                     )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                     ProfileInfoRow(
                         icon = Icons.Filled.Business,
                         label = "Setor / Seção",
                         value = profile.sector
                     )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                     ProfileInfoRow(
                         icon = Icons.Filled.Email,
                         label = "E-mail institucional",
                         value = profile.email
                     )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    ProfileActionRow(
+                        icon = Icons.Filled.Computer,
+                        tint = BrassGold,
+                        title = "Meus Equipamentos",
+                        subtitle = "Consultar máquinas vinculadas ao seu setor",
+                        testTag = "profile_my_equipment_button",
+                        onClick = onOpenMyEquipment
+                    )
                 }
             }
         }
 
-        // My Equipment & Security / Preferences Card
+        // 4) Grouped Card: Gestão STI (RBAC-only)
+        if (RbacPolicy.canAccessAdminPanel(profile) || RbacPolicy.canViewReports(profile)) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SectionHeader(
+                            title = "Gestão & Auditoria STI",
+                            accentColor = BrassGold
+                        )
+                        if (RbacPolicy.canAccessAdminPanel(profile)) {
+                            ProfileActionRow(
+                                icon = Icons.Filled.AdminPanelSettings,
+                                tint = BrassGold,
+                                title = "Painel Administrativo",
+                                subtitle = "Aprovações, cargos, catálogos e releases do app",
+                                testTag = "profile_admin_button",
+                                onClick = onOpenAdmin
+                            )
+                        }
+                        if (RbacPolicy.canAccessAdminPanel(profile) && RbacPolicy.canViewReports(profile)) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        }
+                        if (RbacPolicy.canViewReports(profile)) {
+                            ProfileActionRow(
+                                icon = Icons.Filled.Assessment,
+                                tint = TechnicalCyan,
+                                title = "Relatórios Gerenciais (PDF / CSV)",
+                                subtitle = "Exportar indicadores operacionais e inventário",
+                                testTag = "profile_reports_button",
+                                onClick = onOpenReports
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5) Grouped Card: Preferências, Notificações & Atualizações do App
         item {
+            val latest = uiState.latestRelease
+            val hasUpdate = uiState.hasAvailableUpdate && latest != null
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     SectionHeader(
-                        title = "Conta, Equipamentos e Segurança",
-                        accentColor = BrassGold
+                        title = "Preferências e Aplicativo",
+                        accentColor = TechnicalCyan
                     )
 
-                    OutlinedButton(
-                        onClick = onOpenMyEquipment,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("profile_my_equipment_button")
+                    // Remember user toggle
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Filled.Computer, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Meus Equipamentos")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            IconBadge(
+                                icon = Icons.Filled.VerifiedUser,
+                                tint = if (uiState.rememberUser) StatusResolved else MaterialTheme.colorScheme.onSurfaceVariant,
+                                containerSize = 36.dp,
+                                iconSize = 18.dp,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            Column {
+                                Text("Lembrar usuário", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = if (uiState.rememberUser) "Sessão automática ativa neste aparelho" else "Sessão temporária",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = uiState.rememberUser,
+                            onCheckedChange = onToggleRememberUser,
+                            modifier = Modifier.testTag("profile_remember_user_switch")
+                        )
                     }
 
-                    OutlinedButton(
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                    // Dark theme toggle
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            IconBadge(
+                                icon = Icons.Filled.DarkMode,
+                                tint = TechnicalCyan,
+                                containerSize = 36.dp,
+                                iconSize = 18.dp,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            Column {
+                                Text("Modo Escuro", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "Paleta azul-marinho de alto contraste",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = uiState.darkTheme,
+                            onCheckedChange = onToggleDarkTheme,
+                            modifier = Modifier.testTag("dark_theme_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                    // Android notifications settings
+                    ProfileActionRow(
+                        icon = Icons.Filled.NotificationsActive,
+                        tint = TechnicalCyan,
+                        title = "Notificações do Android",
+                        subtitle = "Alertas push, sons e canais do sistema",
+                        testTag = "profile_notifications_settings_button",
                         onClick = {
                             val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                 Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
@@ -280,18 +403,74 @@ fun ProfileScreen(
                                 }
                             }
                             runCatching { context.startActivity(intent) }
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("profile_notifications_settings_button")
-                    ) {
-                        Icon(Icons.Filled.NotificationsActive, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Preferências de notificações")
+                        }
+                    )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                    // App Version & Updates
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                IconBadge(
+                                    icon = Icons.Filled.SystemUpdate,
+                                    tint = if (hasUpdate) BrassGold else TechnicalCyan,
+                                    containerSize = 36.dp,
+                                    iconSize = 18.dp,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                Column {
+                                    Text("Versão do Aplicativo", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = "v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            StatusPill(
+                                text = if (hasUpdate) "v${latest.versionName}" else "Atualizado",
+                                color = if (hasUpdate) BrassGold else StatusResolved
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = onEnterUpdateMode,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("profile_enter_update_mode_button"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(if (hasUpdate) "Atualizar agora" else "Modo de Atualização", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onCheckAppUpdate,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("profile_check_update_button"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("Verificar")
+                            }
+                        }
                     }
 
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                    // Legal links compact row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -305,7 +484,7 @@ fun ProfileScreen(
                                 .testTag("profile_terms_button")
                         ) {
                             Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text("Termos", maxLines = 1)
                         }
                         OutlinedButton(
@@ -317,7 +496,7 @@ fun ProfileScreen(
                                 .testTag("profile_privacy_button")
                         ) {
                             Icon(Icons.Filled.Policy, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text("Privacidade", maxLines = 1)
                         }
                     }
@@ -325,114 +504,7 @@ fun ProfileScreen(
             }
         }
 
-        // Authorized Module Shortcuts
-        if (RbacPolicy.canAccessAdminPanel(profile) || RbacPolicy.canViewReports(profile)) {
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Módulos Autorizados", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        if (RbacPolicy.canAccessAdminPanel(profile)) {
-                            OutlinedButton(
-                                onClick = onOpenAdmin,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("profile_admin_button")
-                            ) {
-                                Icon(Icons.Filled.AdminPanelSettings, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Painel Administrativo e Auditoria")
-                            }
-                        }
-                        if (RbacPolicy.canViewReports(profile)) {
-                            OutlinedButton(
-                                onClick = onOpenReports,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("profile_reports_button")
-                            ) {
-                                Icon(Icons.Filled.Assessment, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Relatórios Gerenciais (PDF / CSV)")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Remember user / persistent session preference
-        item {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(
-                    1.dp,
-                    if (uiState.rememberUser) StatusResolved.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                )
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        IconBadge(
-                            icon = Icons.Filled.VerifiedUser,
-                            tint = if (uiState.rememberUser) StatusResolved else MaterialTheme.colorScheme.onSurfaceVariant,
-                            containerSize = 38.dp,
-                            iconSize = 20.dp
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "Lembrar usuário",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                StatusPill(
-                                    text = if (uiState.rememberUser) "Ativo" else "Desativado",
-                                    color = if (uiState.rememberUser) StatusResolved else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Text(
-                                text = if (uiState.rememberUser) {
-                                    "Mantém sua conta conectada e renova a sessão automaticamente neste aparelho."
-                                } else {
-                                    "Sessão temporária — ao fechar o aplicativo será necessário entrar novamente."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Switch(
-                        checked = uiState.rememberUser,
-                        onCheckedChange = onToggleRememberUser,
-                        modifier = Modifier.testTag("profile_remember_user_switch")
-                    )
-                }
-            }
-        }
-
-        // Theme preference
+        // 6) Grouped Card: Dispositivos Vinculados
         item {
             Card(
                 shape = RoundedCornerShape(20.dp),
@@ -440,182 +512,77 @@ fun ProfileScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        IconBadge(
-                            icon = Icons.Filled.DarkMode,
-                            tint = TechnicalCyan,
-                            containerSize = 38.dp,
-                            iconSize = 20.dp
-                        )
-                        Column {
-                            Text("Modo Escuro Institucional", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "Paleta azul-marinho de alto contraste",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Switch(
-                        checked = uiState.darkTheme,
-                        onCheckedChange = onToggleDarkTheme,
-                        modifier = Modifier.testTag("dark_theme_switch")
-                    )
-                }
-            }
-        }
-
-        // App Updates Card
-        item {
-            val latest = uiState.latestRelease
-            val hasUpdate = uiState.hasAvailableUpdate && latest != null
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(
-                    1.dp,
-                    if (hasUpdate) BrassGold.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
-                )
-            ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.SystemUpdate,
-                                contentDescription = null,
-                                tint = if (hasUpdate) BrassGold else TechnicalCyan
-                            )
-                            Column {
-                                Text(
-                                    text = "Atualizações do Aplicativo",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Versão instalada: v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        StatusPill(
-                            text = if (hasUpdate) "v${latest.versionName}" else "Atualizado",
-                            color = if (hasUpdate) BrassGold else StatusResolved
+                    SectionHeader(
+                        title = "Dispositivos Vinculados (${ownDevices.size.coerceAtLeast(1)})",
+                        accentColor = BrassGold
+                    )
+                    if (ownDevices.isEmpty()) {
+                        Text(
+                            text = "Este aparelho está registrado automaticamente na sessão atual.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = onEnterUpdateMode,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("profile_enter_update_mode_button"),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (hasUpdate) "Atualizar agora" else "Modo de Atualização")
-                        }
-                        OutlinedButton(
-                            onClick = onCheckAppUpdate,
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("profile_check_update_button"),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Filled.Refresh, contentDescription = "Verificar atualização", modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-            }
-        }
-
-        // Linked devices
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Filled.Devices, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Text(
-                    text = "Dispositivos Vinculados (${ownDevices.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        if (ownDevices.isEmpty()) {
-            item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Este aparelho está registrado automaticamente na sessão atual.", style = MaterialTheme.typography.bodySmall)
                         uiState.deviceMetadata?.let { meta ->
                             Text(
                                 text = "${meta.manufacturer} ${meta.model} • Android ${meta.androidVersion} (API ${meta.apiLevel})",
-                                style = MaterialTheme.typography.labelMedium
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
                             )
-                            Text(meta.installationUuid, style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono))
-                        }
-                    }
-                }
-            }
-        } else {
-            items(ownDevices, key = { it.id }) { dev ->
-                val isCurrent = dev.installationUuid == uiState.deviceMetadata?.installationUuid
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("${dev.manufacturer} ${dev.model}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            StatusPill(
-                                text = when {
-                                    dev.isRevoked -> "Revogado"
-                                    isCurrent -> "Este aparelho"
-                                    else -> "Ativo"
-                                },
-                                color = if (dev.isRevoked) StatusCritical else StatusResolved
+                            Text(
+                                text = meta.installationUuid,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Text("Android ${dev.androidVersion} (API ${dev.apiLevel}) • App v${dev.appVersion}", style = MaterialTheme.typography.bodySmall)
-                        Text("UUID: ${dev.installationUuid}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono))
-                        if (!dev.isRevoked) {
-                            TextButton(onClick = { deviceToRevoke = dev }) {
-                                Text("Revogar este dispositivo", color = StatusCritical)
+                    } else {
+                        ownDevices.forEachIndexed { index, dev ->
+                            val isCurrent = dev.installationUuid == uiState.deviceMetadata?.installationUuid
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${dev.manufacturer} ${dev.model}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    StatusPill(
+                                        text = when {
+                                            dev.isRevoked -> "Revogado"
+                                            isCurrent -> "Este aparelho"
+                                            else -> "Ativo"
+                                        },
+                                        color = if (dev.isRevoked) StatusCritical else StatusResolved
+                                    )
+                                }
+                                Text(
+                                    text = "Android ${dev.androidVersion} (API ${dev.apiLevel}) • App v${dev.appVersion}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "UUID: ${dev.installationUuid}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (!dev.isRevoked) {
+                                    TextButton(
+                                        onClick = { deviceToRevoke = dev },
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                                    ) {
+                                        Text("Revogar este dispositivo", color = StatusCritical)
+                                    }
+                                }
+                            }
+                            if (index < ownDevices.lastIndex) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                             }
                         }
                     }
@@ -623,32 +590,33 @@ fun ProfileScreen(
             }
         }
 
-        // Privacy note & Logout
+        // 7) Footer: Security note + Logout
         item {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(16.dp), tint = StatusResolved)
-                Text(
-                    text = "Sessão protegida com criptografia Android Keystore (AES-256-GCM).",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Button(
-                onClick = onLogout,
-                colors = ButtonDefaults.buttonColors(containerColor = StatusCritical),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("profile_logout_button"),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Encerrar Sessão", fontWeight = FontWeight.Bold)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(16.dp), tint = StatusResolved)
+                    Text(
+                        text = "Sessão protegida com criptografia Android Keystore (AES-256-GCM).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Button(
+                    onClick = onLogout,
+                    colors = ButtonDefaults.buttonColors(containerColor = StatusCritical),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("profile_logout_button"),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Encerrar Sessão", fontWeight = FontWeight.Bold)
+                }
             }
         }
     }
@@ -745,7 +713,7 @@ private fun ProfileHeroCard(
                 }
                 .padding(18.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -755,7 +723,7 @@ private fun ProfileHeroCard(
                         shape = CircleShape,
                         color = accent.copy(alpha = 0.18f),
                         border = BorderStroke(1.8.dp, accent.copy(alpha = 0.72f)),
-                        modifier = Modifier.size(64.dp)
+                        modifier = Modifier.size(60.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(
@@ -768,7 +736,7 @@ private fun ProfileHeroCard(
                     }
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
                             text = "HELP DESK — 4º DSup",
@@ -792,57 +760,35 @@ private fun ProfileHeroCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        StatusPill(
-                            text = when {
-                                isCommand -> "★ ${profile.rank.priorityBadgeLabel}"
-                                profile.bond.requiresMilitaryRank -> profile.rank.shortTitle
-                                else -> profile.bond.label
-                            },
-                            color = accent
-                        )
-                        StatusPill(profile.role.label, TechnicalCyan)
-                        StatusPill(profile.status.label.substringBefore(" "), accountStatusColor(profile.status))
-                    }
-                }
-
-                Surface(
-                    onClick = onEditClick,
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color.White.copy(alpha = 0.11f),
-                    border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("profile_hero_edit_button")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Edit,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Editar minhas informações",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White
-                        )
+                        IconButton(
+                            onClick = onEditClick,
+                            modifier = Modifier.testTag("profile_hero_edit_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = "Editar minhas informações",
+                                tint = Color.White
+                            )
+                        }
                     }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StatusPill(
+                        text = when {
+                            isCommand -> "★ ${profile.rank.priorityBadgeLabel}"
+                            profile.bond.requiresMilitaryRank -> profile.rank.shortTitle
+                            else -> profile.bond.label
+                        },
+                        color = accent
+                    )
+                    StatusPill(profile.role.label, TechnicalCyan)
+                    StatusPill(profile.status.label.substringBefore(" "), accountStatusColor(profile.status))
                 }
             }
         }
@@ -929,5 +875,52 @@ private fun ProfileInfoRow(
                 fontWeight = FontWeight.SemiBold
             )
         }
+    }
+}
+
+@Composable
+private fun ProfileActionRow(
+    icon: ImageVector,
+    tint: Color,
+    title: String,
+    subtitle: String,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp)
+            .testTag(testTag),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconBadge(
+            icon = icon,
+            tint = tint,
+            containerSize = 36.dp,
+            iconSize = 18.dp,
+            shape = RoundedCornerShape(10.dp)
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }

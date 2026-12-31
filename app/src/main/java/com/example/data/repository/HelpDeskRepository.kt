@@ -908,6 +908,8 @@ class HelpDeskRepository(
         }
         if (newStatus == TicketStatus.RESOLVIDO || newStatus == TicketStatus.ENCERRADO) {
             patch["closedAt"] = FieldValue.serverTimestamp()
+        } else if (newStatus == TicketStatus.ABERTO && !ticket.closedAt.isNullOrBlank()) {
+            patch["closedAt"] = FieldValue.delete()
         }
 
         try {

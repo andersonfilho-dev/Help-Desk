@@ -734,6 +734,8 @@ private fun AuthenticatedShell(
                                 onDeleteSector = viewModel::deleteSector,
                                 onToggleRankActive = viewModel::toggleRankActive,
                                 onPublishAppRelease = viewModel::publishAppRelease,
+                                onVerifyApkUrl = viewModel::verifyAdminApkUrl,
+                                onClearApkVerify = viewModel::clearAdminApkVerifyState,
                                 onBack = { navController.popBackStack() }
                             )
                         } else {

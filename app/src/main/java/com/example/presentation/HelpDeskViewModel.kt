@@ -84,6 +84,13 @@ sealed interface AuthGateState {
     data class Authenticated(val profile: UserProfile) : AuthGateState
 }
 
+sealed interface AdminApkVerifyState {
+    data object Idle : AdminApkVerifyState
+    data object Checking : AdminApkVerifyState
+    data class Verified(val sizeBytes: Long, val sha256Hex: String) : AdminApkVerifyState
+    data class Error(val message: String) : AdminApkVerifyState
+}
+
 data class HelpDeskUiState(
     val authState: AuthGateState = AuthGateState.Bootstrapping,
     val deviceMetadata: DeviceMetadata? = null,
@@ -118,6 +125,7 @@ data class HelpDeskUiState(
     val dismissedAdminCandidateVersion: Int? = null,
     val isUpdateModeActive: Boolean = false,
     val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle,
+    val adminApkVerifyState: AdminApkVerifyState = AdminApkVerifyState.Idle,
     val chatRooms: List<ChatRoom> = emptyList(),
     val selectedChatRoom: ChatRoom? = null,
     val selectedChatMessages: List<ChatMessage> = emptyList(),
@@ -1368,6 +1376,7 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                         it.copy(
                             isLoading = false,
                             dismissedAdminCandidateVersion = versionCode,
+                            adminApkVerifyState = AdminApkVerifyState.Idle,
                             infoMessage = if (publishImmediately) {
                                 "Atualização v$versionName (build $versionCode) publicada e notificada para $notifiedCount usuário(s)!"
                             } else {
@@ -1381,6 +1390,37 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                 is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
             }
         }
+    }
+
+    fun verifyAdminApkUrl(downloadUrl: String, onVerified: (String) -> Unit) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(adminApkVerifyState = AdminApkVerifyState.Checking) }
+            appUpdateManager.verifyRemoteApk(downloadUrl)
+                .onSuccess { check ->
+                    _uiState.update {
+                        it.copy(
+                            adminApkVerifyState = AdminApkVerifyState.Verified(
+                                sizeBytes = check.sizeBytes,
+                                sha256Hex = check.sha256Hex
+                            )
+                        )
+                    }
+                    onVerified(check.sha256Hex)
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            adminApkVerifyState = AdminApkVerifyState.Error(
+                                err.message ?: "Não foi possível validar o link do APK."
+                            )
+                        )
+                    }
+                }
+        }
+    }
+
+    fun clearAdminApkVerifyState() {
+        _uiState.update { it.copy(adminApkVerifyState = AdminApkVerifyState.Idle) }
     }
 
     fun updateOwnProfile(

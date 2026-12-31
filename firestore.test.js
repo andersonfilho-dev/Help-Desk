@@ -565,6 +565,53 @@ test("Tickets & subcollections: create, legacy claim, cross-user isolation, inte
       updatedAt: pastDate(300),
     })
   );
+
+  // Requester cannot arbitrarily alter title/priority or jump to Em andamento
+  await assertFails(
+    userDb.collection("tickets").doc("ticket_legacy_1").update({
+      status: "Em andamento",
+      updatedAt: pastDate(250),
+    })
+  );
+  await assertFails(
+    userDb.collection("tickets").doc("ticket_legacy_1").update({
+      status: "Encerrado",
+      priority: "Crítica",
+      updatedAt: pastDate(250),
+    })
+  );
+
+  // Other user cannot confirm or reopen another requester's ticket
+  await assertFails(
+    otherDb.collection("tickets").doc("ticket_legacy_1").update({
+      status: "Encerrado",
+      closedAt: pastDate(200),
+      updatedAt: pastDate(200),
+    })
+  );
+
+  // Requester can reopen Resolvido -> Aberto, and after re-resolve confirm Resolvido -> Encerrado
+  await assertSucceeds(
+    userDb.collection("tickets").doc("ticket_legacy_1").update({
+      status: "Aberto",
+      closedAt: null,
+      updatedAt: pastDate(200),
+    })
+  );
+  await assertSucceeds(
+    techDb.collection("tickets").doc("ticket_legacy_1").update({
+      status: "Resolvido",
+      closedAt: pastDate(150),
+      updatedAt: pastDate(150),
+    })
+  );
+  await assertSucceeds(
+    userDb.collection("tickets").doc("ticket_legacy_1").update({
+      status: "Encerrado",
+      closedAt: pastDate(100),
+      updatedAt: pastDate(100),
+    })
+  );
 });
 
 test("Chat rooms & messages: SUPPORT_DESK, STI_TEAM isolation, and internalNote memberUids guard", async () => {

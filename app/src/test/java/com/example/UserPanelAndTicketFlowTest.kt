@@ -2,6 +2,8 @@ package com.example
 
 import com.example.core.firebase.FirestoreErrorHandler
 import com.example.core.firebase.OperationType
+import com.example.core.format.DateFormatters
+import com.example.core.qr.AssetQrCodec
 import com.example.data.remote.FirestoreTime
 import com.example.domain.model.AccountStatus
 import com.example.domain.model.Asset
@@ -18,6 +20,7 @@ import com.example.domain.model.TicketStatus
 import com.example.domain.model.UserProfile
 import com.example.domain.model.UserRole
 import com.example.domain.policy.RbacPolicy
+import com.example.domain.policy.TicketAgingPolicy
 import com.example.presentation.dashboard.UserDashboardCalculator
 import com.example.presentation.equipment.MyEquipmentFilter
 import com.example.presentation.tickets.TicketFilterBucket
@@ -290,5 +293,70 @@ class UserPanelAndTicketFlowTest {
         val hash2 = FirestoreTime.emailSha256Hex("anderbloxbr@gmail.com")
         assertEquals(64, hash1.length)
         assertEquals(hash1, hash2)
+    }
+
+    @Test
+    fun ticketAgingPolicyComputesSlaBadgeAndUrgencyCorrectly() {
+        val openedAtStr = "2026-12-16T08:00:00Z"
+        val baseOpenedMs = DateFormatters.parseIsoDate(openedAtStr)!!.time
+
+        val closedTicket = sampleTicket("3001", status = TicketStatus.ENCERRADO, openedAt = openedAtStr)
+        assertNull(TicketAgingPolicy.compute(closedTicket, nowMillis = baseOpenedMs + 3_600_000L))
+
+        val freshTicket = sampleTicket(
+            id = "3002",
+            status = TicketStatus.EM_ANDAMENTO,
+            assignedTechnicianName = "Cb Silva",
+            openedAt = openedAtStr
+        ).copy(assignedTechnicianId = "tech-1")
+        val freshBadge = TicketAgingPolicy.compute(freshTicket, nowMillis = baseOpenedMs + 2 * 3_600_000L)
+        assertNotNull(freshBadge)
+        assertEquals("Há 2h", freshBadge!!.label)
+        assertFalse(freshBadge.isUrgent)
+
+        val urgentUnassigned = sampleTicket("3003", status = TicketStatus.ABERTO, openedAt = openedAtStr)
+        val unassignedBadge = TicketAgingPolicy.compute(urgentUnassigned, nowMillis = baseOpenedMs + 13 * 3_600_000L)
+        assertNotNull(unassignedBadge)
+        assertEquals("Há 13h", unassignedBadge!!.label)
+        assertTrue(unassignedBadge.isUrgent)
+
+        val highPrioUrgent = freshTicket.copy(priority = TicketPriority.ALTA)
+        val highBadge = TicketAgingPolicy.compute(highPrioUrgent, nowMillis = baseOpenedMs + 5 * 3_600_000L)
+        assertNotNull(highBadge)
+        assertTrue(highBadge!!.isUrgent)
+    }
+
+    @Test
+    fun assetQrCodecEncodesExtractsAndResolvesByIdPatrimonyOrSerial() {
+        val assets = listOf(
+            Asset(
+                id = "asset-uuid-1",
+                patrimonyCode = "PAT-401",
+                identification = "Desktop Almoxarifado",
+                serialNumber = "SN-DELL-99",
+                type = AssetType.DESKTOP
+            ),
+            Asset(
+                id = "asset-uuid-2",
+                patrimonyCode = "",
+                identification = "Notebook Plantão",
+                serialNumber = "SN-LEN-12",
+                type = AssetType.NOTEBOOK
+            )
+        )
+
+        val payload = AssetQrCodec.encodePayload("asset-uuid-2")
+        assertEquals("4dsup://asset/asset-uuid-2", payload)
+        assertEquals("asset-uuid-2", AssetQrCodec.extractAssetId(payload))
+        assertNull(AssetQrCodec.extractAssetId("PAT-401"))
+
+        assertEquals("asset-uuid-2", AssetQrCodec.resolveAsset(payload, assets)?.id)
+        assertEquals("asset-uuid-1", AssetQrCodec.resolveAsset("pat-401", assets)?.id)
+        assertEquals("asset-uuid-2", AssetQrCodec.resolveAsset("SN-LEN-12", assets)?.id)
+        assertNull(AssetQrCodec.resolveAsset("4dsup://asset/unknown", assets))
+
+        val qrBitmap = AssetQrCodec.generateQrBitmap(payload, sizePx = 128)
+        assertEquals(128, qrBitmap.width)
+        assertEquals(128, qrBitmap.height)
     }
 }

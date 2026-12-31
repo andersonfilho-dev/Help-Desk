@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
@@ -88,6 +89,7 @@ import com.example.R
 import com.example.core.designsystem.IconBadge
 import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.ticketPriorityColor
+import com.example.core.qr.AssetQrCodec
 import com.example.domain.model.Asset
 import com.example.domain.model.Ticket
 import com.example.domain.model.TicketCategory
@@ -896,11 +898,26 @@ private fun StepEquipmentContent(
         }
     }
 
+    var showQrScanner by remember { mutableStateOf(false) }
+
     if (assets.isNotEmpty()) {
+        OutlinedButton(
+            onClick = { showQrScanner = true },
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("wizard_scan_qr_button")
+        ) {
+            Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Ler QR Code da Máquina")
+        }
+
         OutlinedTextField(
             value = searchQuery,
             onValueChange = onSearchChange,
-            placeholder = { Text("Buscar por patrimônio, modelo ou setor...") },
+            placeholder = { Text("Buscar por patrimônio, modelo, IP ou setor...") },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
@@ -908,6 +925,23 @@ private fun StepEquipmentContent(
                 .fillMaxWidth()
                 .testTag("wizard_asset_search")
         )
+
+        if (showQrScanner) {
+            com.example.presentation.inventory.QrScannerDialog(
+                title = "Vincular Equipamento via QR",
+                onCodeScanned = { raw ->
+                    showQrScanner = false
+                    val matched = AssetQrCodec.resolveAsset(raw, assets)
+                    if (matched != null) {
+                        onSelectAsset(matched)
+                        onSearchChange("")
+                    } else {
+                        onSearchChange(AssetQrCodec.extractSearchFallback(raw))
+                    }
+                },
+                onDismiss = { showQrScanner = false }
+            )
+        }
 
         val sortedAssets = remember(assets, userSector, userName, searchQuery) {
             assets

@@ -181,4 +181,20 @@ class AppUpdateManagerTest {
         assertTrue((started.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
         assertTrue((started.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK) != 0)
     }
+
+    @Test
+    fun `verifyRemoteApk validates https zip apk header and computes sha256`() = runBlocking {
+        val apkBytes = fakeApkBytes()
+        val expectedHash = sha256Hex(apkBytes)
+        val manager = AppUpdateManager(app, buildClientReturning(apkBytes))
+
+        val badScheme = manager.verifyRemoteApk("http://example.com/release.apk")
+        assertTrue(badScheme.isFailure)
+
+        val verified = manager.verifyRemoteApk("https://github.com/org/repo/releases/download/v2.0/app.apk")
+        assertTrue(verified.isSuccess)
+        val info = verified.getOrThrow()
+        assertEquals(apkBytes.size.toLong(), info.sizeBytes)
+        assertEquals(expectedHash, info.sha256Hex)
+    }
 }

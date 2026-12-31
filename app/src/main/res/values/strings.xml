@@ -28,4 +28,7 @@
     <string name="cd_create_asset">Cadastrar equipamento</string>
     <string name="cd_admin_panel">Painel administrativo</string>
     <string name="cd_reports">Relatórios gerenciais</string>
+    <string name="cd_scan_qr">Ler QR Code do equipamento</string>
+    <string name="cd_qr_label">Gerar etiqueta QR do equipamento</string>
+    <string name="camera_permission_rationale">A permissão da câmera é necessária apenas para ler etiquetas QR dos equipamentos.</string>
 </resources>

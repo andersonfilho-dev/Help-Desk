@@ -49,6 +49,7 @@ import com.example.domain.model.AppRelease
 import com.example.domain.model.AppUpdatePolicy
 import com.example.domain.model.RankCatalogItem
 import com.example.domain.model.SectorOption
+import com.example.presentation.AdminApkVerifyState
 import com.example.ui.theme.BrassGold
 import com.example.ui.theme.StatusCritical
 import com.example.ui.theme.StatusResolved
@@ -60,11 +61,14 @@ fun AdminCatalogTab(
     ranks: List<RankCatalogItem>,
     latestRelease: AppRelease?,
     pendingDraftRelease: AppRelease? = null,
+    adminApkVerifyState: AdminApkVerifyState = AdminApkVerifyState.Idle,
     isLoading: Boolean,
     onAddSector: (String) -> Unit,
     onToggleSector: (SectorOption) -> Unit,
     onDeleteSector: (SectorOption) -> Unit,
     onToggleRankActive: (RankCatalogItem) -> Unit,
+    onVerifyApkUrl: (String, (String) -> Unit) -> Unit = { _, _ -> },
+    onClearApkVerify: () -> Unit = {},
     onPublishAppRelease: (
         versionCode: Int,
         versionName: String,
@@ -191,7 +195,7 @@ fun AdminCatalogTab(
 
                     if (showPublishForm) {
                         Text(
-                            text = "Informe o link HTTPS direto do APK institucional (ex.: Firebase App Distribution, GitHub Releases ou servidor interno HTTPS) e, opcionalmente, o checksum SHA-256.",
+                            text = "Releases geradas pelo GitHub Actions entram automaticamente em rascunho acima. Para envio manual, cole o link HTTPS do APK e toque em verificar para preencher o SHA-256.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -210,7 +214,7 @@ fun AdminCatalogTab(
                             OutlinedTextField(
                                 value = versionNameText,
                                 onValueChange = { versionNameText = it.take(24) },
-                                label = { Text("Versão (ex.: 2.0)") },
+                                label = { Text("Versão (ex.: 2.1)") },
                                 singleLine = true,
                                 modifier = Modifier
                                     .weight(1.4f)
@@ -219,7 +223,12 @@ fun AdminCatalogTab(
                         }
                         OutlinedTextField(
                             value = downloadUrlText,
-                            onValueChange = { downloadUrlText = it.take(500) },
+                            onValueChange = {
+                                downloadUrlText = it.take(500)
+                                if (adminApkVerifyState != AdminApkVerifyState.Idle) {
+                                    onClearApkVerify()
+                                }
+                            },
                             label = { Text("Link HTTPS do APK *") },
                             placeholder = { Text("https://...") },
                             singleLine = true,
@@ -228,12 +237,52 @@ fun AdminCatalogTab(
                                 .fillMaxWidth()
                                 .testTag("admin_release_url_input")
                         )
+                        OutlinedButton(
+                            onClick = {
+                                onVerifyApkUrl(downloadUrlText.trim()) { computedSha ->
+                                    sha256ChecksumText = computedSha
+                                }
+                            },
+                            enabled = AppUpdatePolicy.isSafeDownloadUrl(downloadUrlText) &&
+                                adminApkVerifyState !is AdminApkVerifyState.Checking &&
+                                !isLoading,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("admin_verify_apk_button")
+                        ) {
+                            Text(
+                                when (adminApkVerifyState) {
+                                    is AdminApkVerifyState.Checking -> "Verificando APK e calculando SHA-256..."
+                                    is AdminApkVerifyState.Verified -> "Reverificar link e SHA-256"
+                                    else -> "Verificar Link & Calcular SHA-256"
+                                }
+                            )
+                        }
+                        when (val verify = adminApkVerifyState) {
+                            is AdminApkVerifyState.Verified -> {
+                                val sizeMb = String.format(java.util.Locale.US, "%.1f", verify.sizeBytes / (1024f * 1024f))
+                                Text(
+                                    text = "APK válido confirmado ($sizeMb MB) · SHA-256 preenchido automaticamente.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = StatusResolved
+                                )
+                            }
+                            is AdminApkVerifyState.Error -> {
+                                Text(
+                                    text = verify.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = StatusCritical
+                                )
+                            }
+                            else -> Unit
+                        }
                         val cleanSha = sha256ChecksumText.trim()
                         val shaValid = cleanSha.isEmpty() || (cleanSha.length == 64 && cleanSha.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' })
                         OutlinedTextField(
                             value = sha256ChecksumText,
                             onValueChange = { sha256ChecksumText = it.filter { ch -> !ch.isWhitespace() }.take(64) },
-                            label = { Text("SHA-256 do APK (opcional)") },
+                            label = { Text("SHA-256 do APK (automático ou manual)") },
                             placeholder = { Text("64 caracteres hexadecimais") },
                             singleLine = true,
                             isError = !shaValid,

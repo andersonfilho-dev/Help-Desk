@@ -107,7 +107,7 @@ service cloud.firestore {
         (!('solutionApplied' in data) || (data.solutionApplied is string && data.solutionApplied.size() <= 2000)) &&
         data.queueScore is int && data.queueScore >= 0 && data.queueScore <= 2000 &&
         data.openedAt is timestamp && data.openedAt <= request.time &&
-        (!('closedAt' in data) || (data.closedAt is timestamp && data.closedAt <= request.time)) &&
+        (!('closedAt' in data) || data.closedAt == null || (data.closedAt is timestamp && data.closedAt <= request.time)) &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -389,6 +389,11 @@ service cloud.firestore {
               'status', 'priority', 'assignedTechnicianId', 'assignedTechnicianName',
               'solutionApplied', 'slaDeadline', 'closedAt', 'queueScore', 'updatedAt'
             ])) ||
+          (request.auth.uid == existing().requesterId &&
+            existing().status == 'Resolvido' &&
+            incoming().status in ['Encerrado', 'Aberto'] &&
+            incoming().requesterId == existing().requesterId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'closedAt', 'updatedAt'])) ||
           (request.auth.token.email_verified == true &&
             existing().requesterEmail == request.auth.token.email &&
             incoming().requesterId == request.auth.uid &&
