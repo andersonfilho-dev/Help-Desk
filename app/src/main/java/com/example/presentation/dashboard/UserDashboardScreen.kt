@@ -30,12 +30,14 @@ import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -44,7 +46,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,10 +72,17 @@ import com.example.core.designsystem.SectionHeader
 import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.ticketStatusColor
 import com.example.core.format.DateFormatters
+import com.example.core.qr.AssetQrCodec
+import com.example.core.qr.QrAssetSnapshot
+import com.example.core.qr.QrScanResult
+import com.example.domain.model.Asset
 import com.example.domain.model.Ticket
 import com.example.domain.model.TicketStatus
 import com.example.domain.model.UserProfile
 import com.example.presentation.HelpDeskUiState
+import com.example.presentation.inventory.AssetQrLabelDialog
+import com.example.presentation.inventory.QrScannerDialog
+import com.example.presentation.inventory.ScannedAssetSummaryDialog
 import com.example.presentation.tickets.TicketFilterBucket
 import com.example.ui.theme.BrassGold
 import com.example.ui.theme.JetBrainsMono
@@ -129,6 +141,8 @@ fun UserDashboardScreen(
     uiState: HelpDeskUiState,
     onRefresh: () -> Unit,
     onOpenNewTicket: () -> Unit,
+    onOpenNewTicketWithAsset: (Asset) -> Unit = {},
+    onOpenNewTicketWithCode: (String) -> Unit = {},
     onOpenTicketsWithFilter: (TicketFilterBucket) -> Unit,
     onOpenTicketDetail: (String) -> Unit,
     onOpenMyEquipment: () -> Unit,
@@ -145,6 +159,9 @@ fun UserDashboardScreen(
         UserDashboardCalculator.computeSummary(myTickets)
     }
     val recentTickets = remember(myTickets) { myTickets.take(5) }
+    var showQrScanner by remember { mutableStateOf(false) }
+    var scannedResult by remember { mutableStateOf<QrScanResult?>(null) }
+    var qrLabelSnapshot by remember { mutableStateOf<QrAssetSnapshot?>(null) }
 
     LazyColumn(
         modifier = Modifier
@@ -329,6 +346,27 @@ fun UserDashboardScreen(
                             )
                         }
 
+                        FilledTonalButton(
+                            onClick = { showQrScanner = true },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = BrassGold.copy(alpha = 0.22f),
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("user_dashboard_scan_qr_button")
+                        ) {
+                            Icon(Icons.Filled.QrCodeScanner, contentDescription = null, tint = BrassGold, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "LER QR CODE DA MÁQUINA",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
                         OutlinedButton(
                             onClick = onOpenChats,
                             shape = RoundedCornerShape(14.dp),
@@ -489,6 +527,52 @@ fun UserDashboardScreen(
                 )
             }
         }
+    }
+
+    if (showQrScanner) {
+        QrScannerDialog(
+            title = "Ler QR Code da Máquina",
+            onCodeScanned = { rawCode ->
+                showQrScanner = false
+                scannedResult = AssetQrCodec.parseQrPayload(rawCode, uiState.assets)
+            },
+            onDismiss = { showQrScanner = false }
+        )
+    }
+
+    scannedResult?.let { result ->
+        val matched = result.matchedAsset
+        val openTickets = matched?.let { m ->
+            uiState.tickets.count { it.assetId == m.id && !it.status.isClosedOrDone }
+        } ?: 0
+        val maintCount = matched?.let { m ->
+            uiState.maintenanceRecords.count { it.assetId == m.id }
+        } ?: 0
+        ScannedAssetSummaryDialog(
+            scanResult = result,
+            canManageInventory = false,
+            relatedOpenTicketsCount = openTickets,
+            maintenanceCount = maintCount,
+            onOpenTicketForAsset = { asset ->
+                scannedResult = null
+                onOpenNewTicketWithAsset(asset)
+            },
+            onShowQrLabel = { snapshot ->
+                qrLabelSnapshot = snapshot
+            },
+            onOpenTicketWithManualCode = { code ->
+                scannedResult = null
+                onOpenNewTicketWithCode(code)
+            },
+            onDismiss = { scannedResult = null }
+        )
+    }
+
+    qrLabelSnapshot?.let { snap ->
+        AssetQrLabelDialog(
+            snapshot = snap,
+            onDismiss = { qrLabelSnapshot = null }
+        )
     }
 }
 

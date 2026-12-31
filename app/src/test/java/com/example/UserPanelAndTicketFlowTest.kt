@@ -4,6 +4,7 @@ import com.example.core.firebase.FirestoreErrorHandler
 import com.example.core.firebase.OperationType
 import com.example.core.format.DateFormatters
 import com.example.core.qr.AssetQrCodec
+import com.example.core.qr.QrAssetSnapshot
 import com.example.data.remote.FirestoreTime
 import com.example.domain.model.AccountStatus
 import com.example.domain.model.Asset
@@ -358,5 +359,70 @@ class UserPanelAndTicketFlowTest {
         val qrBitmap = AssetQrCodec.generateQrBitmap(payload, sizePx = 128)
         assertEquals(128, qrBitmap.width)
         assertEquals(128, qrBitmap.height)
+    }
+
+    @Test
+    fun richQrPayloadCarriesAllMachineDetailsAndExportsPdfSheet() {
+        val machine = Asset(
+            id = "asset-sti-09",
+            patrimonyCode = "",
+            identification = "PC-STI-09",
+            type = AssetType.DESKTOP,
+            manufacturer = "Dell",
+            model = "OptiPlex 7090",
+            serialNumber = "SN-9090-BR",
+            sector = "STI",
+            location = "Sala 02",
+            ipAddress = "10.67.12.49",
+            responsibleName = "3º Sgt Azevedo",
+            specsSummary = "i7 / 16GB / SSD 512GB"
+        )
+
+        val richPayload = AssetQrCodec.encodeRichPayload(machine)
+        assertTrue(richPayload.startsWith("4dsup://asset/asset-sti-09?"))
+
+        val snapshot = AssetQrCodec.extractSnapshot(richPayload)
+        assertNotNull(snapshot)
+        assertEquals("asset-sti-09", snapshot!!.id)
+        assertEquals("PC-STI-09", snapshot.identification)
+        assertEquals("Desktop", snapshot.typeLabel)
+        assertEquals("STI", snapshot.sector)
+        assertEquals("Sala 02", snapshot.location)
+        assertEquals("10.67.12.49", snapshot.ipAddress)
+        assertEquals("3º Sgt Azevedo", snapshot.responsibleName)
+        assertEquals("Dell OptiPlex 7090", snapshot.brandModel)
+        assertEquals("i7 / 16GB / SSD 512GB", snapshot.specsSummary)
+        assertEquals("SN-9090-BR", snapshot.serialNumber)
+        assertEquals("Sem patrimônio", snapshot.displayPatrimony)
+
+        // When asset list does not contain the machine yet, snapshot reconstructs full Asset details offline
+        val offlineScan = AssetQrCodec.parseQrPayload(richPayload, emptyList())
+        assertNull(offlineScan.matchedAsset)
+        val offlineAsset = offlineScan.snapshot?.toAssetOrNull()
+        assertNotNull(offlineAsset)
+        assertEquals("PC-STI-09", offlineAsset!!.identification)
+        assertEquals("STI", offlineAsset.sector)
+        assertEquals("10.67.12.49", offlineAsset.ipAddress)
+        assertEquals("3º Sgt Azevedo", offlineAsset.responsibleName)
+
+        // Custom avulso QR also roundtrips cleanly
+        val customSnapshot = QrAssetSnapshot(
+            identification = "Impressora Protocolo",
+            typeLabel = "Impressora",
+            sector = "Protocolo",
+            location = "Balcão",
+            ipAddress = "10.67.12.90",
+            responsibleName = "Cb Souza"
+        )
+        val customPayload = AssetQrCodec.encodeSnapshotPayload(customSnapshot)
+        val parsedCustom = AssetQrCodec.parseQrPayload(customPayload, emptyList())
+        assertTrue(parsedCustom.snapshot?.hasRichFields == true)
+        assertEquals("Impressora Protocolo", parsedCustom.snapshot?.identification)
+        assertEquals("10.67.12.90", parsedCustom.snapshot?.ipAddress)
+
+        // Verify rich sticker bitmap renders with expected 940x520 dimensions
+        val stickerBitmap = AssetQrCodec.renderStickerBitmap(QrAssetSnapshot.fromAsset(machine))
+        assertEquals(940, stickerBitmap.width)
+        assertEquals(520, stickerBitmap.height)
     }
 }

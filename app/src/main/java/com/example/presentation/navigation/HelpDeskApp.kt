@@ -111,6 +111,7 @@ import com.example.presentation.dashboard.UserDashboardScreen
 import com.example.presentation.equipment.MyEquipmentScreen
 import com.example.presentation.inventory.InventoryScreen
 import com.example.presentation.inventory.MaintenanceListScreen
+import com.example.presentation.inventory.QrCenterScreen
 import com.example.presentation.notifications.NotificationsScreen
 import com.example.presentation.profile.ProfileScreen
 import com.example.presentation.reports.ReportsScreen
@@ -136,6 +137,7 @@ object Routes {
     const val ADMIN = "admin"
     const val REPORTS = "reports"
     const val MAINTENANCE = "maintenance"
+    const val QR_CENTER = "qr_center"
 
     fun ticketDetail(id: String) = "ticket_detail/$id"
     fun chatRoom(id: String) = "chat_room/$id"
@@ -526,7 +528,18 @@ private fun AuthenticatedShell(
                             UserDashboardScreen(
                                 uiState = uiState,
                                 onRefresh = { viewModel.refreshOperationalData(silent = false) },
-                                onOpenNewTicket = { navController.navigate(Routes.CREATE_TICKET) },
+                                onOpenNewTicket = {
+                                    viewModel.clearPendingTicketPrefill()
+                                    navController.navigate(Routes.CREATE_TICKET)
+                                },
+                                onOpenNewTicketWithAsset = { asset ->
+                                    viewModel.prepareTicketForAsset(asset)
+                                    navController.navigate(Routes.CREATE_TICKET)
+                                },
+                                onOpenNewTicketWithCode = { code ->
+                                    viewModel.prepareTicketWithCodeQuery(code)
+                                    navController.navigate(Routes.CREATE_TICKET)
+                                },
                                 onOpenTicketsWithFilter = { bucket ->
                                     pendingTicketFilter = bucket
                                     navigateTopLevel(Routes.TICKETS)
@@ -546,6 +559,16 @@ private fun AuthenticatedShell(
                                 onOpenAdmin = { navController.navigate(Routes.ADMIN) },
                                 onOpenReports = { navController.navigate(Routes.REPORTS) },
                                 onOpenMaintenance = { navController.navigate(Routes.MAINTENANCE) },
+                                onOpenQrCenter = { navController.navigate(Routes.QR_CENTER) },
+                                onOpenTicketWithAsset = { asset ->
+                                    viewModel.prepareTicketForAsset(asset)
+                                    navController.navigate(Routes.CREATE_TICKET)
+                                },
+                                onOpenTicketWithCode = { code ->
+                                    viewModel.prepareTicketWithCodeQuery(code)
+                                    navController.navigate(Routes.CREATE_TICKET)
+                                },
+                                onCreateMaintenance = viewModel::createMaintenanceRecord,
                                 onOpenChats = {
                                     selectedCommunicationSegment = CommunicationSegment.CHATS
                                     navigateTopLevel(Routes.COMMUNICATION)
@@ -623,12 +646,26 @@ private fun AuthenticatedShell(
                             initialFilterBucket = pendingTicketFilter,
                             onConsumeInitialFilter = { pendingTicketFilter = null },
                             onSelectTicket = { navController.navigate(Routes.ticketDetail(it)) },
-                            onOpenCreateWizard = { navController.navigate(Routes.CREATE_TICKET) }
+                            onOpenCreateWizard = {
+                                viewModel.clearPendingTicketPrefill()
+                                navController.navigate(Routes.CREATE_TICKET)
+                            },
+                            onOpenCreateWizardWithAsset = { asset ->
+                                viewModel.prepareTicketForAsset(asset)
+                                navController.navigate(Routes.CREATE_TICKET)
+                            },
+                            onOpenCreateWizardWithCode = { code ->
+                                viewModel.prepareTicketWithCodeQuery(code)
+                                navController.navigate(Routes.CREATE_TICKET)
+                            }
                         )
                     }
                     composable(Routes.CREATE_TICKET) {
                         CreateTicketWizardScreen(
                             uiState = uiState,
+                            initialAsset = uiState.pendingTicketAsset,
+                            initialSearchQuery = uiState.pendingTicketSearchQuery,
+                            onClearPrefill = viewModel::clearPendingTicketPrefill,
                             onSubmitTicket = { title, desc, cat, prio, sec, loc, asset, uris, proto, onCreated ->
                                 viewModel.createTicket(
                                     title = title,
@@ -644,10 +681,14 @@ private fun AuthenticatedShell(
                                 )
                             },
                             onOpenCreatedTicket = { ticketId ->
+                                viewModel.clearPendingTicketPrefill()
                                 navController.popBackStack()
                                 navController.navigate(Routes.ticketDetail(ticketId))
                             },
-                            onClose = { navController.popBackStack() }
+                            onClose = {
+                                viewModel.clearPendingTicketPrefill()
+                                navController.popBackStack()
+                            }
                         )
                     }
                     composable(Routes.MY_EQUIPMENT) {
@@ -670,9 +711,30 @@ private fun AuthenticatedShell(
                                 onCreateAsset = viewModel::createAsset,
                                 onUpdateAsset = viewModel::updateAsset,
                                 onUpdateAssetStatus = viewModel::updateAssetStatus,
-                                onCreateMaintenance = viewModel::createMaintenanceRecord
+                                onCreateMaintenance = viewModel::createMaintenanceRecord,
+                                onOpenQrCenter = { navController.navigate(Routes.QR_CENTER) },
+                                onOpenTicketForAsset = { asset ->
+                                    viewModel.prepareTicketForAsset(asset)
+                                    navController.navigate(Routes.CREATE_TICKET)
+                                }
                             )
                         }
+                    }
+                    composable(Routes.QR_CENTER) {
+                        QrCenterScreen(
+                            uiState = uiState,
+                            onOpenTicketWizardForAsset = { asset ->
+                                viewModel.prepareTicketForAsset(asset)
+                                navController.navigate(Routes.CREATE_TICKET)
+                            },
+                            onOpenTicketWizardManual = { code ->
+                                viewModel.prepareTicketWithCodeQuery(code)
+                                navController.navigate(Routes.CREATE_TICKET)
+                            },
+                            onCreateAsset = viewModel::createAsset,
+                            onCreateMaintenance = viewModel::createMaintenanceRecord,
+                            onBack = { navController.popBackStack() }
+                        )
                     }
                     composable(Routes.NOTIFICATIONS) {
                         NotificationsScreen(
@@ -720,6 +782,8 @@ private fun AuthenticatedShell(
                             onAddComment = viewModel::addTicketComment,
                             onUploadAttachment = viewModel::uploadAttachmentFromUri,
                             onDeleteTicket = viewModel::deleteTicket,
+                            onAttachAsset = viewModel::attachAssetToTicket,
+                            onRegisterMaintenance = viewModel::createMaintenanceRecord,
                             onBack = { navController.popBackStack() }
                         )
                     }

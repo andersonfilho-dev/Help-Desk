@@ -109,6 +109,8 @@ data class HelpDeskUiState(
     val selectedTicketComments: List<TicketComment> = emptyList(),
     val selectedTicketHistory: List<TicketHistoryEntry> = emptyList(),
     val selectedTicketAttachments: List<TicketAttachment> = emptyList(),
+    val pendingTicketAsset: Asset? = null,
+    val pendingTicketSearchQuery: String? = null,
     val assets: List<Asset> = emptyList(),
     val maintenanceRecords: List<MaintenanceRecord> = emptyList(),
     val notifications: List<AppNotification> = emptyList(),
@@ -861,6 +863,37 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
             when (val res = repository.assignTechnician(profile, ticket, techId, techName)) {
                 is AppResult.Success -> {
                     _uiState.update { it.copy(isLoading = false, infoMessage = "Chamado atribuído a $techName.") }
+                    loadTicketDetails(ticket.id)
+                }
+                is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }
+            }
+        }
+    }
+
+    fun prepareTicketForAsset(asset: Asset) {
+        _uiState.update { it.copy(pendingTicketAsset = asset, pendingTicketSearchQuery = null) }
+    }
+
+    fun prepareTicketWithCodeQuery(code: String) {
+        _uiState.update { it.copy(pendingTicketAsset = null, pendingTicketSearchQuery = code.trim().takeIf { c -> c.isNotBlank() }) }
+    }
+
+    fun clearPendingTicketPrefill() {
+        _uiState.update { it.copy(pendingTicketAsset = null, pendingTicketSearchQuery = null) }
+    }
+
+    fun attachAssetToTicket(ticket: Ticket, asset: Asset) {
+        val profile = _uiState.value.currentProfile ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            when (val res = repository.attachAssetToTicket(profile, ticket, asset)) {
+                is AppResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            infoMessage = "Máquina ${asset.identification} vinculada ao chamado."
+                        )
+                    }
                     loadTicketDetails(ticket.id)
                 }
                 is AppResult.Error -> _uiState.update { it.copy(isLoading = false, errorMessage = res.message) }

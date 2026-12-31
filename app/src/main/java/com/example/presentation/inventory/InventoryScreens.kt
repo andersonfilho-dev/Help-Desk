@@ -76,6 +76,7 @@ import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.assetStatusColor
 import com.example.core.format.DateFormatters
 import com.example.core.qr.AssetQrCodec
+import com.example.core.qr.QrAssetSnapshot
 import com.example.domain.model.AccountStatus
 import com.example.domain.model.Asset
 import com.example.domain.model.AssetCondition
@@ -106,7 +107,9 @@ fun InventoryScreen(
         String, String, String, AssetCondition, AssetStatus, String?, String, () -> Unit
     ) -> Unit,
     onUpdateAssetStatus: (String, AssetStatus, AssetCondition) -> Unit,
-    onCreateMaintenance: (Asset, MaintenanceType, String, MaintenanceStatus, String, String, String, () -> Unit) -> Unit
+    onCreateMaintenance: (Asset, MaintenanceType, String, MaintenanceStatus, String, String, String, () -> Unit) -> Unit,
+    onOpenQrCenter: () -> Unit = {},
+    onOpenTicketForAsset: (Asset) -> Unit = {}
 ) {
     val profile = uiState.currentProfile ?: return
     val canManage = RbacPolicy.canManageInventory(profile)
@@ -114,6 +117,7 @@ fun InventoryScreen(
     var selectedType by remember { mutableStateOf<AssetType?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var prefillPatrimony by remember { mutableStateOf("") }
+    var prefillSnapshot by remember { mutableStateOf<QrAssetSnapshot?>(null) }
     var editingAsset by remember { mutableStateOf<Asset?>(null) }
     var selectedAssetId by remember { mutableStateOf<String?>(null) }
     var qrLabelAsset by remember { mutableStateOf<Asset?>(null) }
@@ -197,6 +201,15 @@ fun InventoryScreen(
                             contentDescription = stringResource(R.string.cd_scan_qr)
                         )
                     }
+                    FilledTonalIconButton(
+                        onClick = onOpenQrCenter,
+                        modifier = Modifier.testTag("inventory_qr_center_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.QrCode2,
+                            contentDescription = "Central de QR Code"
+                        )
+                    }
                 }
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -230,7 +243,11 @@ fun InventoryScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(filtered, key = { it.id }) { asset ->
-                        AssetCard(asset = asset, onClick = { selectedAssetId = asset.id })
+                        AssetCard(
+                            asset = asset,
+                            onShowQrLabel = { qrLabelAsset = asset },
+                            onClick = { selectedAssetId = asset.id }
+                        )
                     }
                 }
             }
@@ -241,17 +258,20 @@ fun InventoryScreen(
         AssetFormDialog(
             initialAsset = null,
             prefillPatrimony = prefillPatrimony,
+            prefillSnapshot = prefillSnapshot,
             sectors = uiState.sectors,
             profiles = uiState.allProfiles,
             isLoading = uiState.isLoading,
             onDismiss = {
                 showCreateDialog = false
                 prefillPatrimony = ""
+                prefillSnapshot = null
             },
             onSubmit = { pat, id, type, mfg, mod, serial, sec, loc, ip, resp, specs, cond, status, war, notes ->
                 onCreateAsset(pat, id, type, mfg, mod, serial, sec, loc, ip, resp, specs, cond, status, war, notes) {
                     showCreateDialog = false
                     prefillPatrimony = ""
+                    prefillSnapshot = null
                 }
             }
         )
@@ -285,6 +305,10 @@ fun InventoryScreen(
             canManage = canManage,
             onEdit = { editingAsset = asset },
             onShowQrLabel = { qrLabelAsset = asset },
+            onOpenTicketForAsset = {
+                selectedAssetId = null
+                onOpenTicketForAsset(asset)
+            },
             onUpdateStatus = onUpdateAssetStatus,
             onCreateMaintenance = onCreateMaintenance,
             onDismiss = { selectedAssetId = null }
@@ -302,13 +326,14 @@ fun InventoryScreen(
         QrScannerDialog(
             onCodeScanned = { rawCode ->
                 showQrScanner = false
-                val matched = AssetQrCodec.resolveAsset(rawCode, uiState.assets)
-                if (matched != null) {
-                    selectedAssetId = matched.id
+                val parsed = AssetQrCodec.parseQrPayload(rawCode, uiState.assets)
+                if (parsed.matchedAsset != null) {
+                    selectedAssetId = parsed.matchedAsset.id
                 } else {
                     val code = AssetQrCodec.extractSearchFallback(rawCode)
                     if (canManage) {
-                        prefillPatrimony = code
+                        prefillSnapshot = parsed.snapshot
+                        prefillPatrimony = parsed.snapshot?.patrimonyCode?.ifBlank { code } ?: code
                         showCreateDialog = true
                     } else {
                         query = code
@@ -321,7 +346,11 @@ fun InventoryScreen(
 }
 
 @Composable
-private fun AssetCard(asset: Asset, onClick: () -> Unit) {
+private fun AssetCard(
+    asset: Asset,
+    onShowQrLabel: () -> Unit,
+    onClick: () -> Unit
+) {
     val statusColor = assetStatusColor(asset.status)
     val hardwareLine = listOfNotNull(
         asset.type.label,
@@ -361,7 +390,23 @@ private fun AssetCard(asset: Asset, onClick: () -> Unit) {
                     }
                 )
             }
-            StatusPill(asset.status.apiValue, statusColor)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                StatusPill(asset.status.apiValue, statusColor)
+                IconButton(
+                    onClick = onShowQrLabel,
+                    modifier = Modifier.testTag("asset_card_qr_${asset.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.QrCode2,
+                        contentDescription = "Etiqueta QR de ${asset.identification}",
+                        tint = TechnicalCyan,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
         }
         Text(asset.identification, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         Text(
@@ -393,6 +438,7 @@ private fun AssetCard(asset: Asset, onClick: () -> Unit) {
 private fun AssetFormDialog(
     initialAsset: Asset?,
     prefillPatrimony: String,
+    prefillSnapshot: QrAssetSnapshot? = null,
     sectors: List<SectorOption>,
     profiles: List<UserProfile>,
     isLoading: Boolean,
@@ -403,20 +449,41 @@ private fun AssetFormDialog(
     ) -> Unit
 ) {
     val isEditing = initialAsset != null
-    var type by remember(initialAsset) { mutableStateOf(initialAsset?.type ?: AssetType.DESKTOP) }
-    var identification by remember(initialAsset) { mutableStateOf(initialAsset?.identification.orEmpty()) }
-    var patrimony by remember(initialAsset, prefillPatrimony) {
-        mutableStateOf(initialAsset?.patrimonyCode ?: prefillPatrimony)
+    val snapshotType = remember(prefillSnapshot) {
+        prefillSnapshot?.typeLabel?.takeIf { it.isNotBlank() }?.let { AssetType.fromApi(it) }
     }
-    var sector by remember(initialAsset) { mutableStateOf(initialAsset?.sector.orEmpty()) }
-    var location by remember(initialAsset) { mutableStateOf(initialAsset?.location.orEmpty()) }
-    var ipAddress by remember(initialAsset) { mutableStateOf(initialAsset?.ipAddress.orEmpty()) }
-    var responsible by remember(initialAsset) { mutableStateOf(initialAsset?.responsibleName.orEmpty()) }
-    var specsSummary by remember(initialAsset) { mutableStateOf(initialAsset?.specsSummary.orEmpty()) }
+    var type by remember(initialAsset, snapshotType) {
+        mutableStateOf(initialAsset?.type ?: snapshotType ?: AssetType.DESKTOP)
+    }
+    var identification by remember(initialAsset, prefillSnapshot) {
+        mutableStateOf(initialAsset?.identification ?: prefillSnapshot?.identification.orEmpty())
+    }
+    var patrimony by remember(initialAsset, prefillPatrimony, prefillSnapshot) {
+        mutableStateOf(initialAsset?.patrimonyCode ?: prefillSnapshot?.patrimonyCode?.ifBlank { prefillPatrimony } ?: prefillPatrimony)
+    }
+    var sector by remember(initialAsset, prefillSnapshot) {
+        mutableStateOf(initialAsset?.sector ?: prefillSnapshot?.sector.orEmpty())
+    }
+    var location by remember(initialAsset, prefillSnapshot) {
+        mutableStateOf(initialAsset?.location ?: prefillSnapshot?.location.orEmpty())
+    }
+    var ipAddress by remember(initialAsset, prefillSnapshot) {
+        mutableStateOf(initialAsset?.ipAddress ?: prefillSnapshot?.ipAddress.orEmpty())
+    }
+    var responsible by remember(initialAsset, prefillSnapshot) {
+        mutableStateOf(initialAsset?.responsibleName ?: prefillSnapshot?.responsibleName.orEmpty())
+    }
+    var specsSummary by remember(initialAsset, prefillSnapshot) {
+        mutableStateOf(initialAsset?.specsSummary ?: prefillSnapshot?.specsSummary.orEmpty())
+    }
 
     var manufacturer by remember(initialAsset) { mutableStateOf(initialAsset?.manufacturer.orEmpty()) }
-    var model by remember(initialAsset) { mutableStateOf(initialAsset?.model.orEmpty()) }
-    var serial by remember(initialAsset) { mutableStateOf(initialAsset?.serialNumber.orEmpty()) }
+    var model by remember(initialAsset, prefillSnapshot) {
+        mutableStateOf(initialAsset?.model ?: prefillSnapshot?.brandModel.orEmpty())
+    }
+    var serial by remember(initialAsset, prefillSnapshot) {
+        mutableStateOf(initialAsset?.serialNumber ?: prefillSnapshot?.serialNumber.orEmpty())
+    }
     var condition by remember(initialAsset) { mutableStateOf(initialAsset?.conditionState ?: AssetCondition.BOM) }
     var status by remember(initialAsset) { mutableStateOf(initialAsset?.status ?: AssetStatus.ATIVO) }
     var warranty by remember(initialAsset) { mutableStateOf(initialAsset?.warrantyUntil.orEmpty()) }
@@ -810,6 +877,7 @@ private fun AssetDetailDialog(
     canManage: Boolean,
     onEdit: () -> Unit,
     onShowQrLabel: () -> Unit,
+    onOpenTicketForAsset: () -> Unit,
     onUpdateStatus: (String, AssetStatus, AssetCondition) -> Unit,
     onCreateMaintenance: (Asset, MaintenanceType, String, MaintenanceStatus, String, String, String, () -> Unit) -> Unit,
     onDismiss: () -> Unit
@@ -877,6 +945,15 @@ private fun AssetDetailDialog(
                     Icon(Icons.Filled.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Gerar Etiqueta QR")
+                }
+
+                Button(
+                    onClick = onOpenTicketForAsset,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("asset_detail_open_ticket_button")
+                ) {
+                    Text("Abrir Chamado desta Máquina")
                 }
 
                 if (canManage) {

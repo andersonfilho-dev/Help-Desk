@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Engineering
@@ -34,6 +35,8 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -82,6 +85,11 @@ import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.ticketPriorityColor
 import com.example.core.designsystem.ticketStatusColor
 import com.example.core.format.DateFormatters
+import com.example.core.qr.AssetQrCodec
+import com.example.domain.model.Asset
+import com.example.domain.model.AssetType
+import com.example.domain.model.MaintenanceStatus
+import com.example.domain.model.MaintenanceType
 import com.example.domain.model.Ticket
 import com.example.domain.model.TicketStatus
 import com.example.domain.model.UserRole
@@ -90,6 +98,10 @@ import com.example.domain.policy.TicketAgingPolicy
 import com.example.presentation.HelpDeskUiState
 import com.example.presentation.chat.ChatComposerBar
 import com.example.presentation.chat.ChatMessageBubble
+import com.example.presentation.inventory.AssetQrLabelDialog
+import com.example.presentation.inventory.MachineXRayCard
+import com.example.presentation.inventory.QrScannerDialog
+import com.example.presentation.inventory.RegisterMaintenanceDialog
 import com.example.ui.theme.BrassGold
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.StatusCritical
@@ -109,6 +121,8 @@ fun TicketDetailScreen(
     onAddComment: (String, String, Boolean) -> Unit,
     onUploadAttachment: (String, Uri) -> Unit,
     onDeleteTicket: (String, () -> Unit) -> Unit,
+    onAttachAsset: (Ticket, Asset) -> Unit = { _, _ -> },
+    onRegisterMaintenance: (Asset, MaintenanceType, String, MaintenanceStatus, String, String, String, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onBack: () -> Unit
 ) {
     val profile = uiState.currentProfile ?: return
@@ -163,6 +177,13 @@ fun TicketDetailScreen(
     var statusExpanded by remember { mutableStateOf(false) }
     var assignExpanded by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var showQrScanner by remember { mutableStateOf(false) }
+    var showQrLabelDialog by remember { mutableStateOf(false) }
+    var showMaintenanceDialog by remember { mutableStateOf(false) }
+
+    val linkedAsset = remember(ticket.assetId, uiState.assets) {
+        ticket.assetId?.let { id -> uiState.assets.firstOrNull { it.id == id } }
+    }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -267,6 +288,115 @@ fun TicketDetailScreen(
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.primary
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (linkedAsset != null || !ticket.assetLabel.isNullOrBlank() || RbacPolicy.canAttendTickets(profile)) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            SectionHeader(
+                                title = "Equipamento do Atendimento",
+                                subtitle = if (linkedAsset != null) {
+                                    "Dados técnicos puxados para agilizar o diagnóstico"
+                                } else {
+                                    "Leia o QR Code da máquina para vincular IP, setor e configuração"
+                                },
+                                accentColor = TechnicalCyan
+                            )
+                            if (linkedAsset != null) {
+                                val linkedMaintCount = uiState.maintenanceRecords.count { it.assetId == linkedAsset.id }
+                                val linkedOpenTickets = uiState.tickets.count {
+                                    it.assetId == linkedAsset.id && it.id != ticket.id && !it.status.isClosedOrDone
+                                }
+                                MachineXRayCard(
+                                    asset = linkedAsset,
+                                    openTicketsCount = linkedOpenTickets,
+                                    maintenanceCount = linkedMaintCount
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { showQrLabelDialog = true },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("ticket_detail_view_qr_button")
+                                    ) {
+                                        Icon(Icons.Filled.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Etiqueta QR", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (RbacPolicy.canRegisterMaintenance(profile)) {
+                                        FilledTonalButton(
+                                            onClick = { showMaintenanceDialog = true },
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("ticket_detail_register_maint_button")
+                                        ) {
+                                            Icon(Icons.Filled.Build, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Manutenção", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                                if (RbacPolicy.canAttendTickets(profile)) {
+                                    TextButton(
+                                        onClick = { showQrScanner = true },
+                                        modifier = Modifier
+                                            .align(Alignment.End)
+                                            .testTag("ticket_detail_swap_asset_qr_button")
+                                    ) {
+                                        Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Trocar máquina via QR")
+                                    }
+                                }
+                            } else {
+                                if (!ticket.assetLabel.isNullOrBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "Equipamento informado: ${ticket.assetLabel}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(12.dp)
+                                        )
+                                    }
+                                }
+                                if (RbacPolicy.canAttendTickets(profile)) {
+                                    FilledTonalButton(
+                                        onClick = { showQrScanner = true },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("ticket_detail_link_asset_qr_button")
+                                    ) {
+                                        Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Vincular Máquina via QR")
+                                    }
+                                }
                             }
                         }
                     }
@@ -743,6 +873,46 @@ fun TicketDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.action_cancel)) }
+            }
+        )
+    }
+
+    if (showQrScanner) {
+        QrScannerDialog(
+            title = "Vincular Máquina via QR Code",
+            onCodeScanned = { rawCode ->
+                showQrScanner = false
+                val parsed = AssetQrCodec.parseQrPayload(rawCode, uiState.assets)
+                val fallbackCode = AssetQrCodec.extractSearchFallback(rawCode)
+                val resolved = parsed.matchedAsset
+                    ?: parsed.snapshot?.toAssetOrNull()
+                    ?: Asset(
+                        id = "qr_${fallbackCode.lowercase().hashCode()}",
+                        patrimonyCode = fallbackCode,
+                        identification = fallbackCode,
+                        type = AssetType.OUTRO
+                    )
+                onAttachAsset(ticket, resolved)
+            },
+            onDismiss = { showQrScanner = false }
+        )
+    }
+
+    if (showQrLabelDialog && linkedAsset != null) {
+        AssetQrLabelDialog(
+            asset = linkedAsset,
+            onDismiss = { showQrLabelDialog = false }
+        )
+    }
+
+    if (showMaintenanceDialog && linkedAsset != null) {
+        RegisterMaintenanceDialog(
+            asset = linkedAsset,
+            onDismiss = { showMaintenanceDialog = false },
+            onSubmit = { type, desc, st, parts, obs, res ->
+                onRegisterMaintenance(linkedAsset, type, desc, st, parts, obs, res) {
+                    showMaintenanceDialog = false
+                }
             }
         )
     }

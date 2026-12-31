@@ -387,7 +387,8 @@ service cloud.firestore {
             incoming().requesterId == existing().requesterId &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'priority', 'assignedTechnicianId', 'assignedTechnicianName',
-              'solutionApplied', 'slaDeadline', 'closedAt', 'queueScore', 'updatedAt'
+              'solutionApplied', 'slaDeadline', 'closedAt', 'queueScore',
+              'assetId', 'assetLabel', 'updatedAt'
             ])) ||
           (request.auth.uid == existing().requesterId &&
             existing().status == 'Resolvido' &&

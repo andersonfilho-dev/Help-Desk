@@ -1012,6 +1012,49 @@ class HelpDeskRepository(
         }
     }
 
+    suspend fun attachAssetToTicket(
+        actor: UserProfile,
+        ticket: Ticket,
+        asset: Asset
+    ): AppResult<Ticket> = withContext(Dispatchers.IO) {
+        val uid = runCatching { requireUserId() }.getOrNull()
+            ?: return@withContext AppResult.Error("Sessão expirada.", isSessionExpired = true)
+        val label = listOfNotNull(
+            asset.patrimonyCode.takeIf { it.isNotBlank() },
+            asset.identification
+        ).joinToString(" — ")
+        val ticketRef = db.collection("tickets").document(ticket.id)
+        try {
+            ticketRef.update(
+                mapOf(
+                    "assetId" to asset.id,
+                    "assetLabel" to label,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            runCatching {
+                ticketRef.collection("history").document().set(
+                    mapOf(
+                        "ticketId" to ticket.id,
+                        "requesterId" to ticket.requesterId,
+                        "actorId" to uid,
+                        "actorName" to actor.displayName,
+                        "action" to "Equipamento vinculado via QR",
+                        "previousValue" to (ticket.assetLabel ?: "Não vinculado"),
+                        "newValue" to label.take(200),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            val updated = FirestoreMappers.snapshotToTicket(ticketRef.get().await())
+                ?: ticket.copy(assetId = asset.id, assetLabel = label)
+            AppResult.Success(updated)
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, "tickets/${ticket.id}", auth)
+            AppResult.Error(FirestoreErrorHandler.toUserMessage(e, OperationType.UPDATE))
+        }
+    }
+
     suspend fun deleteTicket(ticketId: String): AppResult<Unit> = withContext(Dispatchers.IO) {
         try {
             db.collection("tickets").document(ticketId).delete().await()

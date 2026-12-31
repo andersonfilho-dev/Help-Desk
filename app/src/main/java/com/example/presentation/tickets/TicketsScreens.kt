@@ -19,6 +19,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -48,12 +50,19 @@ import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.ticketPriorityColor
 import com.example.core.designsystem.ticketStatusColor
 import com.example.core.format.DateFormatters
+import com.example.core.qr.AssetQrCodec
+import com.example.core.qr.QrAssetSnapshot
+import com.example.core.qr.QrScanResult
+import com.example.domain.model.Asset
 import com.example.domain.model.Ticket
 import com.example.domain.model.TicketPriority
 import com.example.domain.model.TicketStatus
 import com.example.domain.policy.RbacPolicy
 import com.example.domain.policy.TicketAgingPolicy
 import com.example.presentation.HelpDeskUiState
+import com.example.presentation.inventory.AssetQrLabelDialog
+import com.example.presentation.inventory.QrScannerDialog
+import com.example.presentation.inventory.ScannedAssetSummaryDialog
 import com.example.ui.theme.BrassGold
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.StatusCritical
@@ -84,7 +93,9 @@ fun TicketsListScreen(
     initialFilterBucket: TicketFilterBucket? = null,
     onConsumeInitialFilter: () -> Unit = {},
     onSelectTicket: (String) -> Unit,
-    onOpenCreateWizard: () -> Unit
+    onOpenCreateWizard: () -> Unit,
+    onOpenCreateWizardWithAsset: (Asset) -> Unit = {},
+    onOpenCreateWizardWithCode: (String) -> Unit = {}
 ) {
     val profile = uiState.currentProfile ?: return
     val isStandardUser = RbacPolicy.isStandardUser(profile)
@@ -92,6 +103,9 @@ fun TicketsListScreen(
     var searchQuery by remember { mutableStateOf("") }
     var selectedBucket by remember { mutableStateOf(initialFilterBucket ?: TicketFilterBucket.ALL) }
     var selectedPriority by remember { mutableStateOf<TicketPriority?>(null) }
+    var showQrScanner by remember { mutableStateOf(false) }
+    var scannedResult by remember { mutableStateOf<QrScanResult?>(null) }
+    var qrLabelSnapshot by remember { mutableStateOf<QrAssetSnapshot?>(null) }
 
     LaunchedEffect(initialFilterBucket) {
         if (initialFilterBucket != null) {
@@ -116,7 +130,9 @@ fun TicketsListScreen(
                 t.sector.contains(searchQuery, ignoreCase = true) ||
                 t.location.contains(searchQuery, ignoreCase = true) ||
                 t.requesterName.contains(searchQuery, ignoreCase = true) ||
-                t.requesterRank.code.contains(searchQuery, ignoreCase = true)
+                t.requesterRank.code.contains(searchQuery, ignoreCase = true) ||
+                t.assetLabel.orEmpty().contains(searchQuery, ignoreCase = true) ||
+                t.assetId.orEmpty().contains(searchQuery, ignoreCase = true)
             val matchesBucket = selectedBucket.matches(t.status)
             val matchesPriority = selectedPriority == null || t.priority == selectedPriority
             matchesQuery && matchesBucket && matchesPriority
@@ -166,16 +182,33 @@ fun TicketsListScreen(
                         )
                     }
                 )
-                ClearableSearchField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = if (isStandardUser) {
-                        "Buscar por protocolo ou título..."
-                    } else {
-                        "Buscar por protocolo, título, setor ou solicitante..."
-                    },
-                    modifier = Modifier.testTag("tickets_search_input")
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ClearableSearchField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = if (isStandardUser) {
+                            "Buscar por protocolo, título ou máquina..."
+                        } else {
+                            "Buscar por protocolo, título, setor ou máquina..."
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("tickets_search_input")
+                    )
+                    FilledTonalIconButton(
+                        onClick = { showQrScanner = true },
+                        modifier = Modifier.testTag("tickets_scan_qr_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.QrCodeScanner,
+                            contentDescription = stringResource(R.string.cd_scan_qr)
+                        )
+                    }
+                }
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -247,6 +280,52 @@ fun TicketsListScreen(
                 }
             }
         }
+    }
+
+    if (showQrScanner) {
+        QrScannerDialog(
+            title = "Ler QR Code da Máquina",
+            onCodeScanned = { rawCode ->
+                showQrScanner = false
+                scannedResult = AssetQrCodec.parseQrPayload(rawCode, uiState.assets)
+            },
+            onDismiss = { showQrScanner = false }
+        )
+    }
+
+    scannedResult?.let { result ->
+        val matched = result.matchedAsset
+        val openTickets = matched?.let { m ->
+            uiState.tickets.count { it.assetId == m.id && !it.status.isClosedOrDone }
+        } ?: 0
+        val maintCount = matched?.let { m ->
+            uiState.maintenanceRecords.count { it.assetId == m.id }
+        } ?: 0
+        ScannedAssetSummaryDialog(
+            scanResult = result,
+            canManageInventory = false,
+            relatedOpenTicketsCount = openTickets,
+            maintenanceCount = maintCount,
+            onOpenTicketForAsset = { asset ->
+                scannedResult = null
+                onOpenCreateWizardWithAsset(asset)
+            },
+            onShowQrLabel = { snapshot ->
+                qrLabelSnapshot = snapshot
+            },
+            onOpenTicketWithManualCode = { code ->
+                scannedResult = null
+                onOpenCreateWizardWithCode(code)
+            },
+            onDismiss = { scannedResult = null }
+        )
+    }
+
+    qrLabelSnapshot?.let { snap ->
+        AssetQrLabelDialog(
+            snapshot = snap,
+            onDismiss = { qrLabelSnapshot = null }
+        )
     }
 }
 

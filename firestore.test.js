@@ -559,6 +559,13 @@ test("Tickets & subcollections: create, legacy claim, cross-user isolation, inte
   );
   await assertSucceeds(
     techDb.collection("tickets").doc("ticket_legacy_1").update({
+      assetId: "asset_1",
+      assetLabel: "PAT-001 — Estação STI-01",
+      updatedAt: pastDate(320),
+    })
+  );
+  await assertSucceeds(
+    techDb.collection("tickets").doc("ticket_legacy_1").update({
       status: "Resolvido",
       solutionApplied: "Serviço de spooler reiniciado.",
       closedAt: pastDate(300),
@@ -566,7 +573,14 @@ test("Tickets & subcollections: create, legacy claim, cross-user isolation, inte
     })
   );
 
-  // Requester cannot arbitrarily alter title/priority or jump to Em andamento
+  // Requester cannot arbitrarily alter assetId, title/priority, or jump to Em andamento
+  await assertFails(
+    userDb.collection("tickets").doc("ticket_legacy_1").update({
+      assetId: "asset_hijack",
+      assetLabel: "Outro",
+      updatedAt: pastDate(260),
+    })
+  );
   await assertFails(
     userDb.collection("tickets").doc("ticket_legacy_1").update({
       status: "Em andamento",

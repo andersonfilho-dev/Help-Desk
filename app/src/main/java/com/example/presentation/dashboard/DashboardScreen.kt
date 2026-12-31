@@ -35,6 +35,8 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Publish
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -83,10 +85,20 @@ import com.example.core.designsystem.SectionHeader
 import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.ticketPriorityColor
 import com.example.core.designsystem.ticketStatusColor
+import com.example.core.qr.AssetQrCodec
+import com.example.core.qr.QrAssetSnapshot
+import com.example.core.qr.QrScanResult
 import com.example.domain.model.AppRelease
+import com.example.domain.model.Asset
+import com.example.domain.model.MaintenanceStatus
+import com.example.domain.model.MaintenanceType
 import com.example.domain.model.Ticket
 import com.example.domain.policy.RbacPolicy
 import com.example.presentation.HelpDeskUiState
+import com.example.presentation.inventory.AssetQrLabelDialog
+import com.example.presentation.inventory.QrScannerDialog
+import com.example.presentation.inventory.RegisterMaintenanceDialog
+import com.example.presentation.inventory.ScannedAssetSummaryDialog
 import com.example.ui.theme.BrassGold
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.NavyDeep
@@ -105,6 +117,10 @@ fun DashboardScreen(
     onOpenAdmin: () -> Unit,
     onOpenReports: () -> Unit,
     onOpenMaintenance: () -> Unit,
+    onOpenQrCenter: () -> Unit = {},
+    onOpenTicketWithAsset: (Asset) -> Unit = {},
+    onOpenTicketWithCode: (String) -> Unit = {},
+    onCreateMaintenance: (Asset, MaintenanceType, String, MaintenanceStatus, String, String, String, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onOpenChats: () -> Unit = {},
     onOpenStiTeamChat: () -> Unit = {},
     onEnterUpdateMode: () -> Unit,
@@ -124,6 +140,10 @@ fun DashboardScreen(
     val profile = uiState.currentProfile ?: return
     val metrics = uiState.metrics
     var showQuickPublishDialog by remember { mutableStateOf(false) }
+    var showQrScanner by remember { mutableStateOf(false) }
+    var scannedResult by remember { mutableStateOf<QrScanResult?>(null) }
+    var qrLabelSnapshot by remember { mutableStateOf<QrAssetSnapshot?>(null) }
+    var maintTargetAsset by remember { mutableStateOf<Asset?>(null) }
 
     LazyColumn(
         modifier = Modifier
@@ -243,6 +263,29 @@ fun DashboardScreen(
         // Quick Module Shortcuts (RBAC-aware)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    QuickActionTile(
+                        title = "Ler QR Máquina",
+                        icon = Icons.Filled.QrCodeScanner,
+                        tint = TechnicalCyan,
+                        onClick = { showQrScanner = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("dashboard_scan_qr_tile")
+                    )
+                    QuickActionTile(
+                        title = "Gerar QR",
+                        icon = Icons.Filled.QrCode2,
+                        tint = BrassGold,
+                        onClick = onOpenQrCenter,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("dashboard_qr_center_tile")
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -508,6 +551,72 @@ fun DashboardScreen(
             dismissButton = {
                 TextButton(onClick = { showQuickPublishDialog = false }) {
                     Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    if (showQrScanner) {
+        QrScannerDialog(
+            title = "Identificar Máquina via QR",
+            onCodeScanned = { rawCode ->
+                showQrScanner = false
+                scannedResult = AssetQrCodec.parseQrPayload(rawCode, uiState.assets)
+            },
+            onDismiss = { showQrScanner = false }
+        )
+    }
+
+    scannedResult?.let { result ->
+        val matched = result.matchedAsset
+        val openTickets = matched?.let { m ->
+            uiState.tickets.count { it.assetId == m.id && !it.status.isClosedOrDone }
+        } ?: 0
+        val maintCount = matched?.let { m ->
+            uiState.maintenanceRecords.count { it.assetId == m.id }
+        } ?: 0
+        ScannedAssetSummaryDialog(
+            scanResult = result,
+            canManageInventory = RbacPolicy.canManageInventory(profile),
+            relatedOpenTicketsCount = openTickets,
+            maintenanceCount = maintCount,
+            onOpenTicketForAsset = { asset ->
+                scannedResult = null
+                onOpenTicketWithAsset(asset)
+            },
+            onShowQrLabel = { snapshot ->
+                qrLabelSnapshot = snapshot
+            },
+            onRegisterMaintenance = if (RbacPolicy.canRegisterMaintenance(profile)) {
+                { asset ->
+                    scannedResult = null
+                    maintTargetAsset = asset
+                }
+            } else {
+                null
+            },
+            onOpenTicketWithManualCode = { code ->
+                scannedResult = null
+                onOpenTicketWithCode(code)
+            },
+            onDismiss = { scannedResult = null }
+        )
+    }
+
+    qrLabelSnapshot?.let { snap ->
+        AssetQrLabelDialog(
+            snapshot = snap,
+            onDismiss = { qrLabelSnapshot = null }
+        )
+    }
+
+    maintTargetAsset?.let { target ->
+        RegisterMaintenanceDialog(
+            asset = target,
+            onDismiss = { maintTargetAsset = null },
+            onSubmit = { type, desc, st, parts, obs, res ->
+                onCreateMaintenance(target, type, desc, st, parts, obs, res) {
+                    maintTargetAsset = null
                 }
             }
         )

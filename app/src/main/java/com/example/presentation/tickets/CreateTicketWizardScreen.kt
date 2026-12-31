@@ -91,10 +91,13 @@ import com.example.core.designsystem.StatusPill
 import com.example.core.designsystem.ticketPriorityColor
 import com.example.core.qr.AssetQrCodec
 import com.example.domain.model.Asset
+import com.example.domain.model.AssetType
 import com.example.domain.model.Ticket
 import com.example.domain.model.TicketCategory
 import com.example.domain.model.TicketPriority
 import com.example.presentation.HelpDeskUiState
+import com.example.presentation.inventory.MachineXRayCard
+import com.example.presentation.inventory.QrScannerDialog
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.StatusCritical
 import com.example.ui.theme.StatusResolved
@@ -185,6 +188,9 @@ object TicketWizardValidator {
 @Composable
 fun CreateTicketWizardScreen(
     uiState: HelpDeskUiState,
+    initialAsset: Asset? = uiState.pendingTicketAsset,
+    initialSearchQuery: String? = uiState.pendingTicketSearchQuery,
+    onClearPrefill: () -> Unit = {},
     onSubmitTicket: (
         title: String,
         description: String,
@@ -206,8 +212,11 @@ fun CreateTicketWizardScreen(
     val activeSectors = remember(uiState.sectors) {
         uiState.sectors.filter { it.isActive }.map { it.name }
     }
-    val initialSector = remember(profile.sector, activeSectors) {
+    val initialSector = remember(profile.sector, activeSectors, initialAsset) {
+        val assetSector = initialAsset?.sector?.trim().orEmpty()
         when {
+            assetSector.isNotBlank() ->
+                activeSectors.firstOrNull { it.equals(assetSector, ignoreCase = true) } ?: assetSector
             profile.sector.isNotBlank() && !profile.sector.equals("Não informado", ignoreCase = true) -> profile.sector
             activeSectors.isNotEmpty() -> activeSectors.first()
             else -> ""
@@ -215,16 +224,21 @@ fun CreateTicketWizardScreen(
     }
 
     var currentStep by remember { mutableIntStateOf(1) }
-    var selectedCategory by remember { mutableStateOf<TicketCategory?>(null) }
+    var selectedCategory by remember(initialAsset?.id) {
+        mutableStateOf(initialAsset?.let { suggestCategoryForAsset(it.type) })
+    }
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var priority by remember { mutableStateOf(TicketPriority.MEDIA) }
-    var selectedSector by remember { mutableStateOf(initialSector) }
-    var roomOrArea by remember { mutableStateOf("") }
+    var selectedSector by remember(initialSector) { mutableStateOf(initialSector) }
+    var roomOrArea by remember(initialAsset?.id) {
+        mutableStateOf(initialAsset?.location?.trim().orEmpty())
+    }
     var useCustomLocation by remember { mutableStateOf(false) }
     var customLocation by remember { mutableStateOf("") }
-    var selectedAsset by remember { mutableStateOf<Asset?>(null) }
-    var assetSearch by remember { mutableStateOf("") }
+    var selectedAsset by remember(initialAsset?.id) { mutableStateOf(initialAsset) }
+    var assetSearch by remember(initialSearchQuery) { mutableStateOf(initialSearchQuery.orEmpty()) }
+    var showStep1QrScanner by remember { mutableStateOf(false) }
     val pendingAttachments = remember { mutableStateListOf<PendingAttachment>() }
     var attachmentError by remember { mutableStateOf<String?>(null) }
     var stepValidationError by remember { mutableStateOf<String?>(null) }
@@ -240,6 +254,23 @@ fun CreateTicketWizardScreen(
         "Anexos (opcional)",
         "Revisão e envio"
     )
+
+    fun applyScannedAsset(asset: Asset) {
+        selectedAsset = asset
+        if (selectedCategory == null) {
+            selectedCategory = suggestCategoryForAsset(asset.type)
+        }
+        if (asset.sector.isNotBlank()) {
+            selectedSector = activeSectors.firstOrNull {
+                it.equals(asset.sector.trim(), ignoreCase = true)
+            } ?: asset.sector.trim()
+        }
+        if (asset.location.isNotBlank()) {
+            roomOrArea = asset.location.trim()
+        }
+        assetSearch = ""
+        stepValidationError = null
+    }
 
     fun handlePickUri(uri: Uri) {
         attachmentError = null
@@ -274,11 +305,13 @@ fun CreateTicketWizardScreen(
 
     BackHandler {
         if (createdTicket != null) {
+            onClearPrefill()
             onClose()
         } else if (currentStep > 1) {
             stepValidationError = null
             currentStep--
         } else {
+            onClearPrefill()
             onClose()
         }
     }
@@ -287,8 +320,14 @@ fun CreateTicketWizardScreen(
         val ticket = createdTicket!!
         TicketCreatedConfirmationView(
             ticket = ticket,
-            onViewTicket = { onOpenCreatedTicket(ticket.id) },
-            onDone = onClose
+            onViewTicket = {
+                onClearPrefill()
+                onOpenCreatedTicket(ticket.id)
+            },
+            onDone = {
+                onClearPrefill()
+                onClose()
+            }
         )
         return
     }
@@ -321,6 +360,7 @@ fun CreateTicketWizardScreen(
                                 stepValidationError = null
                                 currentStep--
                             } else {
+                                onClearPrefill()
                                 onClose()
                             }
                         },
@@ -487,13 +527,54 @@ fun CreateTicketWizardScreen(
                     }
                 }
 
+                selectedAsset?.let { asset ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = StatusResolved.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, StatusResolved.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("wizard_linked_asset_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Filled.Computer, contentDescription = null, tint = StatusResolved)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Máquina identificada: ${asset.identification}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = buildString {
+                                        append(asset.displayPatrimony)
+                                        append(" · ")
+                                        append(asset.displayPlace)
+                                        if (asset.type.supportsNetworkIp && asset.ipAddress.isNotBlank()) {
+                                            append(" · IP ${asset.ipAddress}")
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
                 when (currentStep) {
                     1 -> StepCategoryContent(
                         selectedCategory = selectedCategory,
                         onSelectCategory = {
                             selectedCategory = it
                             stepValidationError = null
-                        }
+                        },
+                        onScanQr = { showStep1QrScanner = true }
                     )
 
                     2 -> StepDescriptionContent(
@@ -543,7 +624,14 @@ fun CreateTicketWizardScreen(
                         selectedAsset = selectedAsset,
                         searchQuery = assetSearch,
                         onSearchChange = { assetSearch = it },
-                        onSelectAsset = { selectedAsset = it }
+                        onSelectAsset = { asset ->
+                            if (asset != null) {
+                                applyScannedAsset(asset)
+                            } else {
+                                selectedAsset = null
+                            }
+                        },
+                        onQrResolved = { asset -> applyScannedAsset(asset) }
                     )
 
                     5 -> StepAttachmentsContent(
@@ -580,13 +668,46 @@ fun CreateTicketWizardScreen(
             }
         }
     }
+
+    if (showStep1QrScanner) {
+        QrScannerDialog(
+            title = "Ler QR Code da Máquina",
+            onCodeScanned = { raw ->
+                showStep1QrScanner = false
+                val parsed = AssetQrCodec.parseQrPayload(raw, uiState.assets)
+                val resolved = parsed.matchedAsset ?: parsed.snapshot?.toAssetOrNull()
+                if (resolved != null) {
+                    applyScannedAsset(resolved)
+                } else {
+                    assetSearch = AssetQrCodec.extractSearchFallback(raw)
+                    currentStep = 4
+                }
+            },
+            onDismiss = { showStep1QrScanner = false }
+        )
+    }
 }
 
 @Composable
 private fun StepCategoryContent(
     selectedCategory: TicketCategory?,
-    onSelectCategory: (TicketCategory) -> Unit
+    onSelectCategory: (TicketCategory) -> Unit,
+    onScanQr: () -> Unit
 ) {
+    OutlinedButton(
+        onClick = onScanQr,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.2.dp, TechnicalCyan.copy(alpha = 0.65f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .testTag("wizard_step1_scan_qr_button")
+    ) {
+        Icon(Icons.Filled.QrCodeScanner, contentDescription = null, tint = TechnicalCyan, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("Ler QR Code da Máquina (preenche tudo)", fontWeight = FontWeight.Bold)
+    }
+
     Text(
         text = "Qual o tipo de suporte necessário?",
         style = MaterialTheme.typography.titleLarge,
@@ -853,7 +974,8 @@ private fun StepEquipmentContent(
     selectedAsset: Asset?,
     searchQuery: String,
     onSearchChange: (String) -> Unit,
-    onSelectAsset: (Asset?) -> Unit
+    onSelectAsset: (Asset?) -> Unit,
+    onQrResolved: (Asset) -> Unit
 ) {
     Text(
         text = "Equipamento relacionado (opcional)",
@@ -865,6 +987,10 @@ private fun StepEquipmentContent(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
+
+    if (selectedAsset != null) {
+        MachineXRayCard(asset = selectedAsset)
+    }
 
     Card(
         onClick = { onSelectAsset(null) },
@@ -900,20 +1026,37 @@ private fun StepEquipmentContent(
 
     var showQrScanner by remember { mutableStateOf(false) }
 
-    if (assets.isNotEmpty()) {
-        OutlinedButton(
-            onClick = { showQrScanner = true },
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .testTag("wizard_scan_qr_button")
-        ) {
-            Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Ler QR Code da Máquina")
-        }
+    OutlinedButton(
+        onClick = { showQrScanner = true },
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .testTag("wizard_scan_qr_button")
+    ) {
+        Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("Ler QR Code da Máquina")
+    }
 
+    if (showQrScanner) {
+        QrScannerDialog(
+            title = "Vincular Equipamento via QR",
+            onCodeScanned = { raw ->
+                showQrScanner = false
+                val parsed = AssetQrCodec.parseQrPayload(raw, assets)
+                val resolved = parsed.matchedAsset ?: parsed.snapshot?.toAssetOrNull()
+                if (resolved != null) {
+                    onQrResolved(resolved)
+                } else {
+                    onSearchChange(AssetQrCodec.extractSearchFallback(raw))
+                }
+            },
+            onDismiss = { showQrScanner = false }
+        )
+    }
+
+    if (assets.isNotEmpty()) {
         OutlinedTextField(
             value = searchQuery,
             onValueChange = onSearchChange,
@@ -925,23 +1068,6 @@ private fun StepEquipmentContent(
                 .fillMaxWidth()
                 .testTag("wizard_asset_search")
         )
-
-        if (showQrScanner) {
-            com.example.presentation.inventory.QrScannerDialog(
-                title = "Vincular Equipamento via QR",
-                onCodeScanned = { raw ->
-                    showQrScanner = false
-                    val matched = AssetQrCodec.resolveAsset(raw, assets)
-                    if (matched != null) {
-                        onSelectAsset(matched)
-                        onSearchChange("")
-                    } else {
-                        onSearchChange(AssetQrCodec.extractSearchFallback(raw))
-                    }
-                },
-                onDismiss = { showQrScanner = false }
-            )
-        }
 
         val sortedAssets = remember(assets, userSector, userName, searchQuery) {
             assets
@@ -1342,6 +1468,13 @@ private fun TicketCreatedConfirmationView(
             }
         }
     }
+}
+
+private fun suggestCategoryForAsset(type: AssetType): TicketCategory = when (type) {
+    AssetType.IMPRESSORA -> TicketCategory.IMPRESSORAS
+    AssetType.ROTEADOR, AssetType.SWITCH -> TicketCategory.REDE
+    AssetType.DESKTOP, AssetType.NOTEBOOK, AssetType.MONITOR, AssetType.PERIFERICO, AssetType.OUTRO ->
+        TicketCategory.HARDWARE
 }
 
 private fun categoryIcon(category: TicketCategory): ImageVector = when (category) {
