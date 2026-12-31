@@ -1463,28 +1463,18 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
     fun startUpdateDownload() {
         val release = _uiState.value.latestRelease ?: return
         updateDownloadJob?.cancel()
-        updateDownloadJob = viewModelScope.launch {
+        updateDownloadJob = null
+        if (!AppUpdatePolicy.isSafeDownloadUrl(release.downloadUrl)) {
             _uiState.update {
                 it.copy(
-                    updateDownloadState = UpdateDownloadState.Downloading(0f, 0L, -1L),
-                    errorMessage = null
+                    updateDownloadState = UpdateDownloadState.Error(
+                        "URL de atualização inválida. Apenas links HTTPS são aceitos."
+                    )
                 )
             }
-            val result = appUpdateManager.downloadAndVerifyRelease(release) { progressState ->
-                _uiState.update { it.copy(updateDownloadState = progressState) }
-            }
-            result.onSuccess { readyState ->
-                _uiState.update { it.copy(updateDownloadState = readyState) }
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        updateDownloadState = UpdateDownloadState.Error(
-                            err.message ?: "Não foi possível baixar a atualização."
-                        )
-                    )
-                }
-            }
+            return
         }
+        installDownloadedUpdate()
     }
 
     fun installDownloadedUpdate() {
@@ -1492,7 +1482,10 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
         val opened = appUpdateManager.openExternalReleaseDownload(release.downloadUrl)
         if (opened) {
             _uiState.update {
-                it.copy(updateDownloadState = UpdateDownloadState.HandedOffToSystem(release.downloadUrl))
+                it.copy(
+                    updateDownloadState = UpdateDownloadState.HandedOffToSystem(release.downloadUrl),
+                    errorMessage = null
+                )
             }
         } else {
             _uiState.update {

@@ -262,8 +262,9 @@ fun UpdateModeScreen(
                         }
                     }
 
-                    // Notas da versão
-                    if (latestRelease.releaseNotes.isNotBlank()) {
+                    // Notas da versão e checksum de integridade
+                    val checksum = latestRelease.sha256Checksum?.trim().orEmpty()
+                    if (latestRelease.releaseNotes.isNotBlank() || checksum.isNotBlank()) {
                         Card(
                             shape = RoundedCornerShape(20.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -274,15 +275,42 @@ fun UpdateModeScreen(
                                 modifier = Modifier.padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                SectionHeader(
-                                    title = "Novidades desta atualização",
-                                    accentColor = BrassGold
-                                )
-                                Text(
-                                    text = latestRelease.releaseNotes,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                if (latestRelease.releaseNotes.isNotBlank()) {
+                                    SectionHeader(
+                                        title = "Novidades desta atualização",
+                                        accentColor = BrassGold
+                                    )
+                                    Text(
+                                        text = latestRelease.releaseNotes,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (checksum.isNotBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = StatusResolved.copy(alpha = 0.1f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.VerifiedUser,
+                                                contentDescription = null,
+                                                tint = StatusResolved,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "SHA-256: ${checksum.take(16).uppercase()}…",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                                color = StatusResolved
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -418,7 +446,7 @@ fun UpdateModeScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Toque no arquivo baixado no navegador e confirme em \"Atualizar\". Quando terminar, clique em \"Abrir\" ou volte aqui e toque em Reiniciar aplicativo.",
+                                    text = "O download foi aberto uma única vez no navegador. Quando concluir, toque no arquivo baixado e confirme em \"Atualizar\". Depois abra o app ou toque em Reiniciar aplicativo.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -453,7 +481,7 @@ fun UpdateModeScreen(
                         InlineErrorBanner(message = downloadState.message)
                         if (hasUpdate) {
                             Button(
-                                onClick = onStartDownload,
+                                onClick = onInstallUpdate,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(52.dp),
@@ -461,16 +489,7 @@ fun UpdateModeScreen(
                             ) {
                                 Icon(Icons.Filled.Refresh, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Tentar baixar novamente")
-                            }
-                            OutlinedButton(
-                                onClick = onInstallUpdate,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp),
-                                shape = RoundedCornerShape(14.dp)
-                            ) {
-                                Text("Abrir download direto no navegador")
+                                Text("Abrir download novamente")
                             }
                         }
                     }
@@ -487,8 +506,15 @@ fun UpdateModeScreen(
                             ) {
                                 Icon(Icons.Filled.CloudDownload, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Baixar atualização", fontWeight = FontWeight.Bold)
+                                Text("Baixar e instalar atualização", fontWeight = FontWeight.Bold)
                             }
+                            Text(
+                                text = "O arquivo é baixado uma única vez pelo navegador do Android para concluir a instalação com segurança.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         } else {
                             OutlinedButton(
                                 onClick = onCheckAgain,
