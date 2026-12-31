@@ -12,6 +12,7 @@ import com.example.core.firebase.FirebaseCredentialAuthHelper
 import com.example.core.firebase.GoogleSignInOutcome
 import com.example.core.network.NetworkMonitor
 import com.example.core.network.RealtimeStatus
+import com.example.core.notifications.ActiveScreenTracker
 import com.example.core.notifications.FcmTokenManager
 import com.example.core.notifications.HelpDeskSyncWorker
 import com.example.core.notifications.LocalNotificationManager
@@ -20,6 +21,7 @@ import com.example.core.security.DeviceIdentifierProvider
 import com.example.core.security.SecureSessionStore
 import com.example.core.update.AppUpdateManager
 import com.example.core.update.UpdateDownloadState
+import com.example.data.remote.FirestoreTime
 import com.example.data.repository.AppResult
 import com.example.data.repository.HelpDeskRepository
 import com.example.data.repository.ResolvedGoogleAccount
@@ -63,14 +65,19 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
 
 sealed interface AuthGateState {
     data object Bootstrapping : AuthGateState
@@ -100,6 +107,9 @@ data class HelpDeskUiState(
     val infoMessage: String? = null,
     val isOnline: Boolean = true,
     val realtimeStatus: RealtimeStatus = RealtimeStatus.DISCONNECTED,
+    val lastSyncedAt: String? = null,
+    val notificationsEnabled: Boolean = true,
+    val notificationChannelBlocked: Boolean = false,
     val darkTheme: Boolean = true,
     val rememberUser: Boolean = true,
     val rememberedEmail: String = "",
@@ -235,20 +245,27 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             var wasOffline = false
-            networkMonitor.isOnline.collect { online ->
-                _uiState.update {
-                    it.copy(
+            combine(networkMonitor.isOnline, repository.realtimeSyncHealth) { online, health ->
+                online to health
+            }.collect { (online, health) ->
+                _uiState.update { state ->
+                    val status = when {
+                        !online -> RealtimeStatus.DISCONNECTED
+                        state.authState !is AuthGateState.Authenticated -> RealtimeStatus.DISCONNECTED
+                        else -> health
+                    }
+                    state.copy(
                         isOnline = online,
-                        realtimeStatus = when {
-                            !online -> RealtimeStatus.DISCONNECTED
-                            it.authState is AuthGateState.Authenticated -> RealtimeStatus.CONNECTED
-                            else -> RealtimeStatus.DISCONNECTED
-                        }
+                        realtimeStatus = status
                     )
                 }
                 if (online && wasOffline && _uiState.value.authState is AuthGateState.Authenticated) {
+                    val profile = _uiState.value.currentProfile
+                    if (profile != null) {
+                        startRealtimeObservers(profile)
+                        syncFcmTokenForUser(profile.id, profile.role)
+                    }
                     refreshOperationalData(silent = true)
-                    syncFcmTokenForCurrentUser()
                 }
                 wasOffline = !online
             }
@@ -262,7 +279,69 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                 }
             }
         }
+        refreshNotificationStatus()
         bootstrapSession()
+    }
+
+    private fun <T> Flow<T>.withRealtimeRetry(): Flow<T> = retryWhen { cause, attempt ->
+        if (cause is CancellationException) return@retryWhen false
+        val delayMs = when (attempt.coerceAtMost(4L).toInt()) {
+            0 -> 1_000L
+            1 -> 2_000L
+            2 -> 5_000L
+            3 -> 10_000L
+            else -> 25_000L
+        }
+        delay(delayMs)
+        true
+    }
+
+    fun refreshNotificationStatus() {
+        val enabled = runCatching { localNotificationManager.areNotificationsEnabled() }.getOrDefault(true)
+        val blocked = runCatching { localNotificationManager.hasAnyBlockedChannel() }.getOrDefault(false)
+        _uiState.update {
+            it.copy(
+                notificationsEnabled = enabled,
+                notificationChannelBlocked = blocked
+            )
+        }
+    }
+
+    fun sendTestNotification() {
+        refreshNotificationStatus()
+        val sent = runCatching { localNotificationManager.sendTestNotification() }.getOrDefault(false)
+        _uiState.update {
+            if (sent) {
+                it.copy(infoMessage = "Alerta de teste enviado. Verifique a barra de notificações do aparelho.")
+            } else {
+                it.copy(errorMessage = "Notificações desativadas no Android. Ative a permissão e verifique os canais.")
+            }
+        }
+    }
+
+    fun onAppForegrounded() {
+        ActiveScreenTracker.isAppInForeground = true
+        refreshNotificationStatus()
+        val onlineNow = networkMonitor.checkCurrentConnectivity()
+        val profile = _uiState.value.currentProfile
+        if (_uiState.value.authState is AuthGateState.Authenticated && profile != null) {
+            if (onlineNow) {
+                refreshOperationalData(silent = true)
+                syncFcmTokenForUser(profile.id, profile.role)
+                if (observerJobs.isEmpty()) {
+                    startRealtimeObservers(profile)
+                }
+            }
+        } else if (_uiState.value.authState is AuthGateState.RestrictedAccount && onlineNow) {
+            refreshAccountStatus()
+        }
+    }
+
+    fun onAppBackgrounded() {
+        ActiveScreenTracker.isAppInForeground = false
+        if (_uiState.value.authState is AuthGateState.Authenticated && _uiState.value.rememberUser) {
+            runCatching { HelpDeskSyncWorker.scheduleImmediateCheck(getApplication()) }
+        }
     }
 
     fun refreshCatalogs() {
@@ -472,7 +551,10 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
     fun signOut() {
         viewModelScope.launch {
             stopRealtimeObservers()
+            ActiveScreenTracker.activeChatRoomId = null
+            ActiveScreenTracker.activeTicketId = null
             localNotificationManager.resetSession()
+            fcmTokenManager.syncTopics(isAuthenticated = false, isStaff = false)
             runCatching { HelpDeskSyncWorker.cancel(getApplication()) }
             repository.clearDevicePushOnSignOut()
             FirebaseCredentialAuthHelper.clearCredentialStateAndSignOut(getApplication(), Firebase.auth)
@@ -493,14 +575,14 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun onSessionAuthenticated(session: AuthSession, profile: UserProfile) {
-        syncFcmTokenForUser(session.userId)
+        syncFcmTokenForUser(session.userId, profile.role)
         stopRealtimeObservers()
 
         if (profile.status == AccountStatus.APROVADO) {
             _uiState.update {
                 it.copy(
                     authState = AuthGateState.Authenticated(profile),
-                    realtimeStatus = if (it.isOnline) RealtimeStatus.CONNECTED else RealtimeStatus.DISCONNECTED,
+                    realtimeStatus = if (it.isOnline) RealtimeStatus.CONNECTING else RealtimeStatus.DISCONNECTED,
                     errorMessage = null
                 )
             }
@@ -519,7 +601,7 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
             }
             // Observa próprio perfil para liberar acesso automaticamente ao ser aprovado
             observerJobs += viewModelScope.launch {
-                repository.observeOwnProfile(profile.id).collect { updated ->
+                repository.observeOwnProfile(profile.id).withRealtimeRetry().collect { updated ->
                     if (updated != null && updated.status == AccountStatus.APROVADO) {
                         sessionStore.saveCachedProfile(updated)
                         onSessionAuthenticated(session, updated)
@@ -533,13 +615,20 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
 
     private fun startRealtimeObservers(initialProfile: UserProfile) {
         stopRealtimeObservers()
+        val isStaff = RbacPolicy.canAttendTickets(initialProfile)
 
         observerJobs += viewModelScope.launch {
-            repository.observeOwnProfile(initialProfile.id).collect { updated ->
+            repository.observeOwnProfile(initialProfile.id).withRealtimeRetry().collect { updated ->
                 if (updated != null) {
+                    sessionStore.saveCachedProfile(updated)
                     if (updated.status != AccountStatus.APROVADO) {
                         stopRealtimeObservers()
+                        fcmTokenManager.syncTopics(isAuthenticated = false, isStaff = false)
                         _uiState.update { it.copy(authState = AuthGateState.RestrictedAccount(updated)) }
+                    } else if (updated.role != initialProfile.role) {
+                        _uiState.update { it.copy(authState = AuthGateState.Authenticated(updated)) }
+                        syncFcmTokenForUser(updated.id, updated.role)
+                        startRealtimeObservers(updated)
                     } else {
                         _uiState.update { it.copy(authState = AuthGateState.Authenticated(updated)) }
                     }
@@ -548,7 +637,12 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
         }
 
         observerJobs += viewModelScope.launch {
-            repository.observeTickets(initialProfile).collect { tickets ->
+            repository.observeTickets(initialProfile).withRealtimeRetry().collect { tickets ->
+                localNotificationManager.syncTicketsAndNotify(
+                    userId = initialProfile.id,
+                    isStaff = isStaff,
+                    tickets = tickets
+                )
                 _uiState.update { state ->
                     val updatedSelected = state.selectedTicket?.let { sel ->
                         tickets.firstOrNull { it.id == sel.id } ?: sel
@@ -556,6 +650,7 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                     state.copy(
                         tickets = tickets,
                         selectedTicket = updatedSelected,
+                        lastSyncedAt = FirestoreTime.nowIsoUtc(),
                         metrics = repository.computeDashboardMetrics(tickets, state.assets, state.allProfiles)
                     )
                 }
@@ -563,10 +658,11 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
         }
 
         observerJobs += viewModelScope.launch {
-            repository.observeAssets().collect { assets ->
+            repository.observeAssets().withRealtimeRetry().collect { assets ->
                 _uiState.update { state ->
                     state.copy(
                         assets = assets,
+                        lastSyncedAt = FirestoreTime.nowIsoUtc(),
                         metrics = repository.computeDashboardMetrics(state.tickets, assets, state.allProfiles)
                     )
                 }
@@ -574,23 +670,29 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
         }
 
         observerJobs += viewModelScope.launch {
-            repository.observeMaintenanceRecords().collect { records ->
-                _uiState.update { it.copy(maintenanceRecords = records) }
+            repository.observeMaintenanceRecords().withRealtimeRetry().collect { records ->
+                _uiState.update { it.copy(maintenanceRecords = records, lastSyncedAt = FirestoreTime.nowIsoUtc()) }
             }
         }
 
         observerJobs += viewModelScope.launch {
-            repository.observeNotifications(initialProfile.id).collect { list ->
+            repository.observeNotifications(initialProfile.id).withRealtimeRetry().collect { list ->
                 localNotificationManager.syncAndNotify(initialProfile.id, list)
-                _uiState.update { it.copy(notifications = list) }
+                _uiState.update { it.copy(notifications = list, lastSyncedAt = FirestoreTime.nowIsoUtc()) }
             }
         }
 
         observerJobs += viewModelScope.launch {
-            repository.observeChatRooms(initialProfile).collect { rooms ->
+            repository.observeChatRooms(initialProfile).withRealtimeRetry().collect { rooms ->
+                localNotificationManager.syncChatRoomsAndNotify(
+                    userId = initialProfile.id,
+                    displayName = initialProfile.displayName,
+                    rooms = rooms
+                )
                 _uiState.update { state ->
                     state.copy(
                         chatRooms = rooms,
+                        lastSyncedAt = FirestoreTime.nowIsoUtc(),
                         selectedChatRoom = state.selectedChatRoom?.let { active ->
                             rooms.firstOrNull { it.id == active.id } ?: active
                         }
@@ -600,14 +702,26 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
         }
 
         observerJobs += viewModelScope.launch {
-            repository.observeDevices(initialProfile).collect { devices ->
+            repository.observeDevices(initialProfile).withRealtimeRetry().collect { devices ->
                 _uiState.update { it.copy(userDevices = devices) }
+            }
+        }
+
+        observerJobs += viewModelScope.launch {
+            repository.observeSectorsCatalog().withRealtimeRetry().collect { sectors ->
+                _uiState.update { it.copy(sectors = sectors) }
+            }
+        }
+
+        observerJobs += viewModelScope.launch {
+            repository.observeRanksCatalog().withRealtimeRetry().collect { ranks ->
+                _uiState.update { it.copy(rankCatalog = ranks) }
             }
         }
 
         if (RbacPolicy.canAttendTickets(initialProfile) || RbacPolicy.canViewReports(initialProfile)) {
             observerJobs += viewModelScope.launch {
-                repository.observeAllProfiles().collect { profiles ->
+                repository.observeAllProfiles().withRealtimeRetry().collect { profiles ->
                     _uiState.update { state ->
                         state.copy(
                             allProfiles = profiles,
@@ -620,14 +734,14 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
 
         if (RbacPolicy.canAccessAdminPanel(initialProfile)) {
             observerJobs += viewModelScope.launch {
-                repository.observeAuditLogs().collect { logs ->
+                repository.observeAuditLogs().withRealtimeRetry().collect { logs ->
                     _uiState.update { it.copy(auditLogs = logs) }
                 }
             }
         }
 
         observerJobs += viewModelScope.launch {
-            repository.observeAppReleases().collect { releases ->
+            repository.observeAppReleases().withRealtimeRetry().collect { releases ->
                 val latestPublished = releases.firstOrNull { it.isPublished }
                 val publishedCode = latestPublished?.versionCode ?: 0
                 val pendingDraft = releases.firstOrNull { !it.isPublished && it.versionCode > publishedCode }
@@ -650,16 +764,19 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
         chatRoomListenerJob = null
     }
 
-    private fun syncFcmTokenForUser(uid: String) {
+    private fun syncFcmTokenForUser(uid: String, role: UserRole? = _uiState.value.currentProfile?.role) {
         viewModelScope.launch {
+            val isStaff = role in setOf(UserRole.TECNICO, UserRole.ADMINISTRADOR, UserRole.SUPERADMIN)
+            fcmTokenManager.syncTopics(isAuthenticated = true, isStaff = isStaff)
             val token = fcmTokenManager.fetchCurrentToken() ?: return@launch
             repository.registerFcmDeviceToken(uid, token)
         }
     }
 
     private fun syncFcmTokenForCurrentUser() {
+        val profile = _uiState.value.currentProfile
         val uid = repository.currentFirebaseUser()?.uid ?: return
-        syncFcmTokenForUser(uid)
+        syncFcmTokenForUser(uid, profile?.role)
     }
 
     fun refreshOperationalData(silent: Boolean = false) {
@@ -701,6 +818,20 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
             if (notifRes is AppResult.Success) {
                 localNotificationManager.syncAndNotify(profile.id, notifications)
             }
+            if (ticketsRes is AppResult.Success) {
+                localNotificationManager.syncTicketsAndNotify(
+                    userId = profile.id,
+                    isStaff = RbacPolicy.canAttendTickets(profile),
+                    tickets = tickets
+                )
+            }
+            if (chatRoomsRes is AppResult.Success) {
+                localNotificationManager.syncChatRoomsAndNotify(
+                    userId = profile.id,
+                    displayName = profile.displayName,
+                    rooms = chatRooms
+                )
+            }
             val latestRel = (repository.fetchLatestAppRelease() as? AppResult.Success)?.data
 
             _uiState.update {
@@ -719,17 +850,25 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
                     allProfiles = profiles,
                     auditLogs = audits,
                     latestRelease = latestRel ?: it.latestRelease,
+                    lastSyncedAt = if (firstError == null) FirestoreTime.nowIsoUtc() else it.lastSyncedAt,
                     metrics = metrics
                 )
             }
         }
     }
 
+    fun clearSelectedTicket() {
+        ticketDetailListenerJob?.cancel()
+        ticketDetailListenerJob = null
+        ActiveScreenTracker.activeTicketId = null
+    }
+
     fun loadTicketDetails(ticketId: String) {
         val profile = _uiState.value.currentProfile ?: return
+        ActiveScreenTracker.activeTicketId = ticketId
         ticketDetailListenerJob?.cancel()
         ticketDetailListenerJob = viewModelScope.launch {
-            repository.observeTicketComments(ticketId, profile).collect { comments ->
+            repository.observeTicketComments(ticketId, profile).withRealtimeRetry().collect { comments ->
                 _uiState.update { state ->
                     if (state.selectedTicket?.id == ticketId) {
                         state.copy(selectedTicketComments = comments)
@@ -1526,9 +1665,10 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
 
     fun loadChatRoom(roomId: String, silent: Boolean = false) {
         val profile = _uiState.value.currentProfile ?: return
+        ActiveScreenTracker.activeChatRoomId = roomId
         chatRoomListenerJob?.cancel()
         chatRoomListenerJob = viewModelScope.launch {
-            repository.observeChatMessages(roomId, profile).collect { messages ->
+            repository.observeChatMessages(roomId, profile).withRealtimeRetry().collect { messages ->
                 _uiState.update { state ->
                     if (state.selectedChatRoom?.id == roomId) {
                         state.copy(selectedChatMessages = messages, isLoadingChatMessages = false)
@@ -1574,6 +1714,7 @@ class HelpDeskViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun clearSelectedChatRoom() {
+        ActiveScreenTracker.activeChatRoomId = null
         chatRoomListenerJob?.cancel()
         chatRoomListenerJob = null
         _uiState.update { it.copy(selectedChatRoom = null, selectedChatMessages = emptyList()) }

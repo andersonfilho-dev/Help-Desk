@@ -16,8 +16,9 @@ import kotlinx.coroutines.launch
 
 /**
  * Serviço oficial Firebase Cloud Messaging (FCM) do HELP DESK — 4º DSup.
- * - Recebe e exibe notificações push em primeiro plano (e data-only em segundo plano).
- * - Persiste e sincroniza renovações de token FCM na coleção user_devices no Firestore.
+ * - Recebe e exibe notificações push em primeiro plano e data-only em segundo plano/app fechado.
+ * - Persiste deduplicação junto ao LocalNotificationManager para evitar alertas duplicados.
+ * - Renova e sincroniza o token FCM na coleção user_devices no Firestore.
  */
 class HelpDeskFirebaseMessagingService : FirebaseMessagingService() {
 
@@ -56,9 +57,11 @@ class HelpDeskFirebaseMessagingService : FirebaseMessagingService() {
 
         val eventType = data["event_type"]
             ?: data[LocalNotificationManager.EXTRA_EVENT_TYPE]
+            ?: data["type"]
             ?: "TICKET_STATUS_CHANGED"
         val referenceId = data["reference_id"]
             ?: data["ticket_id"]
+            ?: data["room_id"]
             ?: data[LocalNotificationManager.EXTRA_REFERENCE_ID]
         val notificationId = data["notification_id"]
             ?: data[LocalNotificationManager.EXTRA_NOTIFICATION_ID]

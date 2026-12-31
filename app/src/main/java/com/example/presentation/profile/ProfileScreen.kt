@@ -386,11 +386,16 @@ fun ProfileScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 
                     // Android notifications settings
+                    val notifOk = uiState.notificationsEnabled && !uiState.notificationChannelBlocked
                     ProfileActionRow(
                         icon = Icons.Filled.NotificationsActive,
-                        tint = TechnicalCyan,
+                        tint = if (notifOk) StatusResolved else StatusCritical,
                         title = "Notificações do Android",
-                        subtitle = "Alertas push, sons e canais do sistema",
+                        subtitle = when {
+                            !uiState.notificationsEnabled -> "Desativadas — toque para ativar alertas"
+                            uiState.notificationChannelBlocked -> "Um ou mais canais estão bloqueados"
+                            else -> "Ativas • alertas em segundo plano ligados"
+                        },
                         testTag = "profile_notifications_settings_button",
                         onClick = {
                             val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

@@ -60,6 +60,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -85,6 +86,9 @@ import com.example.ui.theme.NavyHeroBottom
 import com.example.ui.theme.NavyHeroTop
 import com.example.ui.theme.TechnicalCyan
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -170,6 +174,19 @@ private val staffDestinations = listOf(
 fun HelpDeskApp(viewModel: HelpDeskViewModel = viewModel()) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val appContext = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.onAppForegrounded()
+                Lifecycle.Event.ON_STOP -> viewModel.onAppBackgrounded()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.attemptSilentGoogleBootstrap(appContext)
@@ -316,7 +333,9 @@ private fun AuthenticatedShell(
     val context = LocalContext.current
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { _ -> }
+    ) { _ ->
+        viewModel.refreshNotificationStatus()
+    }
 
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -624,7 +643,9 @@ private fun AuthenticatedShell(
                                 }
                             },
                             onOpenUpdateMode = viewModel::enterUpdateMode,
-                            onSendAdminNotification = viewModel::sendAdminNotification
+                            onSendAdminNotification = viewModel::sendAdminNotification,
+                            onSendTestNotification = viewModel::sendTestNotification,
+                            onNotificationPermissionChanged = viewModel::refreshNotificationStatus
                         )
                     }
                     composable(Routes.CHAT_ROOM) { entry ->
@@ -751,7 +772,9 @@ private fun AuthenticatedShell(
                                 }
                             },
                             onOpenUpdateMode = viewModel::enterUpdateMode,
-                            onSendAdminNotification = viewModel::sendAdminNotification
+                            onSendAdminNotification = viewModel::sendAdminNotification,
+                            onSendTestNotification = viewModel::sendTestNotification,
+                            onNotificationPermissionChanged = viewModel::refreshNotificationStatus
                         )
                     }
                     composable(Routes.PROFILE) {
@@ -784,7 +807,10 @@ private fun AuthenticatedShell(
                             onDeleteTicket = viewModel::deleteTicket,
                             onAttachAsset = viewModel::attachAssetToTicket,
                             onRegisterMaintenance = viewModel::createMaintenanceRecord,
-                            onBack = { navController.popBackStack() }
+                            onBack = {
+                                viewModel.clearSelectedTicket()
+                                navController.popBackStack()
+                            }
                         )
                     }
                     composable(Routes.ADMIN) {

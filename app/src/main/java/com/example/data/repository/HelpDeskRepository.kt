@@ -52,14 +52,19 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
+import com.example.core.network.RealtimeStatus
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -97,6 +102,22 @@ class HelpDeskRepository(
 
     private val allowedMimeTypes = setOf("image/jpeg", "image/png", "image/webp", "application/pdf")
     private val maxInlineBytes = 550 * 1024 // < 1 MB limit after Base64 encoding
+
+    private val _realtimeSyncHealth = MutableStateFlow(RealtimeStatus.CONNECTING)
+    val realtimeSyncHealth: StateFlow<RealtimeStatus> = _realtimeSyncHealth.asStateFlow()
+
+    private fun updateSyncHealth(
+        isFromCache: Boolean,
+        hasPendingWrites: Boolean,
+        hasError: Boolean
+    ) {
+        _realtimeSyncHealth.value = when {
+            hasError -> RealtimeStatus.ERROR
+            hasPendingWrites -> RealtimeStatus.CONNECTING
+            isFromCache -> RealtimeStatus.CONNECTING
+            else -> RealtimeStatus.CONNECTED
+        }
+    }
 
     private fun requireUserId(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("Usuário não autenticado no Firebase.")
@@ -482,12 +503,15 @@ class HelpDeskRepository(
     // --- REALTIME OBSERVERS ---
     fun observeOwnProfile(uid: String): Flow<UserProfile?> = callbackFlow {
         val reg = db.collection("profiles").document(uid)
-            .addSnapshotListener { snap, error ->
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
                 if (error != null) {
+                    updateSyncHealth(isFromCache = false, hasPendingWrites = false, hasError = true)
                     FirestoreErrorHandler.handleFirestoreError(error, OperationType.GET, "profiles/$uid", auth)
+                    close(error)
                     return@addSnapshotListener
                 }
                 if (snap != null && snap.exists()) {
+                    updateSyncHealth(snap.metadata.isFromCache, snap.metadata.hasPendingWrites(), false)
                     trySend(FirestoreMappers.snapshotToProfile(snap))
                 }
             }
@@ -500,10 +524,15 @@ class HelpDeskRepository(
         } else {
             db.collection("tickets").whereEqualTo("requesterId", profile.id)
         }
-        val reg = query.addSnapshotListener { snap, error ->
+        val reg = query.addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
             if (error != null) {
+                updateSyncHealth(isFromCache = false, hasPendingWrites = false, hasError = true)
                 FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "tickets", auth)
+                close(error)
                 return@addSnapshotListener
+            }
+            if (snap != null) {
+                updateSyncHealth(snap.metadata.isFromCache, snap.metadata.hasPendingWrites(), false)
             }
             val list = snap?.documents.orEmpty().mapNotNull { FirestoreMappers.snapshotToTicket(it) }
             trySend(TicketQueueSorter.sortByHierarchyAndPriority(list))
@@ -512,10 +541,15 @@ class HelpDeskRepository(
     }
 
     fun observeAssets(): Flow<List<Asset>> = callbackFlow {
-        val reg = db.collection("assets").addSnapshotListener { snap, error ->
+        val reg = db.collection("assets").addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
             if (error != null) {
+                updateSyncHealth(isFromCache = false, hasPendingWrites = false, hasError = true)
                 FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "assets", auth)
+                close(error)
                 return@addSnapshotListener
+            }
+            if (snap != null) {
+                updateSyncHealth(snap.metadata.isFromCache, snap.metadata.hasPendingWrites(), false)
             }
             val list = snap?.documents.orEmpty()
                 .mapNotNull { FirestoreMappers.snapshotToAsset(it) }
@@ -526,10 +560,15 @@ class HelpDeskRepository(
     }
 
     fun observeMaintenanceRecords(): Flow<List<MaintenanceRecord>> = callbackFlow {
-        val reg = db.collection("maintenance_records").addSnapshotListener { snap, error ->
+        val reg = db.collection("maintenance_records").addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
             if (error != null) {
+                updateSyncHealth(isFromCache = false, hasPendingWrites = false, hasError = true)
                 FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "maintenance_records", auth)
+                close(error)
                 return@addSnapshotListener
+            }
+            if (snap != null) {
+                updateSyncHealth(snap.metadata.isFromCache, snap.metadata.hasPendingWrites(), false)
             }
             val list = snap?.documents.orEmpty()
                 .mapNotNull { FirestoreMappers.snapshotToMaintenance(it) }
@@ -542,10 +581,15 @@ class HelpDeskRepository(
     fun observeNotifications(userId: String): Flow<List<AppNotification>> = callbackFlow {
         val reg = db.collection("notifications")
             .whereEqualTo("userId", userId)
-            .addSnapshotListener { snap, error ->
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
                 if (error != null) {
+                    updateSyncHealth(isFromCache = false, hasPendingWrites = false, hasError = true)
                     FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "notifications", auth)
+                    close(error)
                     return@addSnapshotListener
+                }
+                if (snap != null) {
+                    updateSyncHealth(snap.metadata.isFromCache, snap.metadata.hasPendingWrites(), false)
                 }
                 val list = snap?.documents.orEmpty()
                     .mapNotNull { FirestoreMappers.snapshotToNotification(it) }
@@ -561,10 +605,15 @@ class HelpDeskRepository(
         } else {
             db.collection("chat_rooms").whereArrayContains("memberUids", profile.id)
         }
-        val reg = query.addSnapshotListener { snap, error ->
+        val reg = query.addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
             if (error != null) {
+                updateSyncHealth(isFromCache = false, hasPendingWrites = false, hasError = true)
                 FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "chat_rooms", auth)
+                close(error)
                 return@addSnapshotListener
+            }
+            if (snap != null) {
+                updateSyncHealth(snap.metadata.isFromCache, snap.metadata.hasPendingWrites(), false)
             }
             val list = snap?.documents.orEmpty()
                 .mapNotNull { FirestoreMappers.snapshotToChatRoom(it) }
@@ -581,10 +630,15 @@ class HelpDeskRepository(
         } else {
             base.whereArrayContains("memberUids", profile.id)
         }
-        val reg = query.addSnapshotListener { snap, error ->
+        val reg = query.addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
             if (error != null) {
+                updateSyncHealth(isFromCache = false, hasPendingWrites = false, hasError = true)
                 FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "chat_rooms/$roomId/messages", auth)
+                close(error)
                 return@addSnapshotListener
+            }
+            if (snap != null) {
+                updateSyncHealth(snap.metadata.isFromCache, snap.metadata.hasPendingWrites(), false)
             }
             val list = snap?.documents.orEmpty()
                 .mapNotNull { FirestoreMappers.snapshotToChatMessage(it) }
@@ -602,10 +656,15 @@ class HelpDeskRepository(
         } else {
             base.whereEqualTo("internal", false)
         }
-        val reg = query.addSnapshotListener { snap, error ->
+        val reg = query.addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
             if (error != null) {
+                updateSyncHealth(isFromCache = false, hasPendingWrites = false, hasError = true)
                 FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "tickets/$ticketId/comments", auth)
+                close(error)
                 return@addSnapshotListener
+            }
+            if (snap != null) {
+                updateSyncHealth(snap.metadata.isFromCache, snap.metadata.hasPendingWrites(), false)
             }
             val list = snap?.documents.orEmpty()
                 .mapNotNull { FirestoreMappers.snapshotToTicketComment(it) }
@@ -616,10 +675,15 @@ class HelpDeskRepository(
     }
 
     fun observeAllProfiles(): Flow<List<UserProfile>> = callbackFlow {
-        val reg = db.collection("profiles").addSnapshotListener { snap, error ->
+        val reg = db.collection("profiles").addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
             if (error != null) {
+                updateSyncHealth(isFromCache = false, hasPendingWrites = false, hasError = true)
                 FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "profiles", auth)
+                close(error)
                 return@addSnapshotListener
+            }
+            if (snap != null) {
+                updateSyncHealth(snap.metadata.isFromCache, snap.metadata.hasPendingWrites(), false)
             }
             val list = snap?.documents.orEmpty()
                 .mapNotNull { FirestoreMappers.snapshotToProfile(it) }
@@ -635,10 +699,15 @@ class HelpDeskRepository(
         } else {
             db.collection("user_devices").whereEqualTo("userId", profile.id)
         }
-        val reg = query.addSnapshotListener { snap, error ->
+        val reg = query.addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
             if (error != null) {
+                updateSyncHealth(isFromCache = false, hasPendingWrites = false, hasError = true)
                 FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "user_devices", auth)
+                close(error)
                 return@addSnapshotListener
+            }
+            if (snap != null) {
+                updateSyncHealth(snap.metadata.isFromCache, snap.metadata.hasPendingWrites(), false)
             }
             val list = snap?.documents.orEmpty()
                 .mapNotNull { FirestoreMappers.snapshotToUserDevice(it) }
@@ -649,10 +718,15 @@ class HelpDeskRepository(
     }
 
     fun observeAuditLogs(): Flow<List<AuditLog>> = callbackFlow {
-        val reg = db.collection("audit_logs").addSnapshotListener { snap, error ->
+        val reg = db.collection("audit_logs").addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
             if (error != null) {
+                updateSyncHealth(isFromCache = false, hasPendingWrites = false, hasError = true)
                 FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "audit_logs", auth)
+                close(error)
                 return@addSnapshotListener
+            }
+            if (snap != null) {
+                updateSyncHealth(snap.metadata.isFromCache, snap.metadata.hasPendingWrites(), false)
             }
             val list = snap?.documents.orEmpty()
                 .mapNotNull { FirestoreMappers.snapshotToAuditLog(it) }
@@ -663,15 +737,64 @@ class HelpDeskRepository(
     }
 
     fun observeAppReleases(): Flow<List<AppRelease>> = callbackFlow {
-        val reg = db.collection("app_releases").addSnapshotListener { snap, error ->
+        val reg = db.collection("app_releases").addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
             if (error != null) {
+                updateSyncHealth(isFromCache = false, hasPendingWrites = false, hasError = true)
                 FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "app_releases", auth)
+                close(error)
                 return@addSnapshotListener
+            }
+            if (snap != null) {
+                updateSyncHealth(snap.metadata.isFromCache, snap.metadata.hasPendingWrites(), false)
             }
             val list = snap?.documents.orEmpty()
                 .mapNotNull { FirestoreMappers.snapshotToAppRelease(it) }
                 .sortedByDescending { it.versionCode }
             trySend(list)
+        }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeSectorsCatalog(): Flow<List<SectorOption>> = callbackFlow {
+        val fallback = InstitutionalSector.entries.map {
+            SectorOption(id = it.name, name = it.label, isActive = true)
+        }
+        val reg = db.collection("sectors").addSnapshotListener { snap, error ->
+            if (error != null) {
+                FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "sectors", auth)
+                close(error)
+                return@addSnapshotListener
+            }
+            val items = snap?.documents.orEmpty()
+                .mapNotNull { FirestoreMappers.snapshotToSector(it) }
+                .sortedBy { it.name.lowercase(Locale.US) }
+            trySend(if (items.isNotEmpty()) items else fallback)
+        }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeRanksCatalog(): Flow<List<RankCatalogItem>> = callbackFlow {
+        val fallback = MilitaryRank.entries.map {
+            RankCatalogItem(
+                code = it.code,
+                label = it.fullName,
+                shortTitle = it.shortTitle,
+                category = it.group,
+                rankLevel = it.level,
+                isCommandPriority = it.isCommandPriority,
+                isActive = true
+            )
+        }
+        val reg = db.collection("military_ranks").addSnapshotListener { snap, error ->
+            if (error != null) {
+                FirestoreErrorHandler.handleFirestoreError(error, OperationType.LIST, "military_ranks", auth)
+                close(error)
+                return@addSnapshotListener
+            }
+            val items = snap?.documents.orEmpty()
+                .mapNotNull { FirestoreMappers.snapshotToRankCatalog(it) }
+                .sortedByDescending { it.rankLevel }
+            trySend(if (items.isNotEmpty()) items else fallback)
         }
         awaitClose { reg.remove() }
     }
@@ -928,7 +1051,7 @@ class HelpDeskRepository(
                     )
                 ).await()
             }
-            if (ticket.requesterId != uid) {
+            if (ticket.requesterId != uid && RbacPolicy.canAttendTickets(profile)) {
                 runCatching {
                     createNotificationInternal(
                         userId = ticket.requesterId,
@@ -936,6 +1059,23 @@ class HelpDeskRepository(
                         title = "Chamado ${ticket.protocol}: ${newStatus.label}",
                         message = solutionApplied?.takeIf { it.isNotBlank() }
                             ?: "${profile.displayName} atualizou o status do chamado.",
+                        eventType = "TICKET_STATUS_CHANGED",
+                        referenceId = ticket.id
+                    )
+                }
+            }
+            val assignedTechId = ticket.assignedTechnicianId
+            if (!assignedTechId.isNullOrBlank() &&
+                assignedTechId != uid &&
+                assignedTechId != ticket.requesterId &&
+                RbacPolicy.canAttendTickets(profile)
+            ) {
+                runCatching {
+                    createNotificationInternal(
+                        userId = assignedTechId,
+                        userEmail = null,
+                        title = "Chamado ${ticket.protocol}: ${newStatus.label}",
+                        message = "${profile.displayName} atualizou o status de um chamado atribuído a você.",
                         eventType = "TICKET_STATUS_CHANGED",
                         referenceId = ticket.id
                     )
@@ -994,6 +1134,18 @@ class HelpDeskRepository(
                         userEmail = null,
                         title = "Chamado ${ticket.protocol} atribuído",
                         message = "$technicianName assumiu o atendimento do seu chamado.",
+                        eventType = "TICKET_ASSIGNED",
+                        referenceId = ticket.id
+                    )
+                }
+            }
+            if (technicianId != uid && technicianId != ticket.requesterId) {
+                runCatching {
+                    createNotificationInternal(
+                        userId = technicianId,
+                        userEmail = null,
+                        title = "Chamado ${ticket.protocol} atribuído a você",
+                        message = "${actor.displayName} atribuiu: ${ticket.title}",
                         eventType = "TICKET_ASSIGNED",
                         referenceId = ticket.id
                     )
@@ -1109,6 +1261,18 @@ class HelpDeskRepository(
         )
         try {
             ref.set(payload).await()
+            if (!isInternal && ticketRequesterId != uid && RbacPolicy.canAttendTickets(profile)) {
+                runCatching {
+                    createNotificationInternal(
+                        userId = ticketRequesterId,
+                        userEmail = null,
+                        title = "Nova resposta da STI no chamado",
+                        message = "${profile.displayName}: ${cleanContent.take(200)}",
+                        eventType = "TICKET_COMMENT",
+                        referenceId = ticketId
+                    )
+                }
+            }
             val snap = ref.get().await()
             val created = FirestoreMappers.snapshotToTicketComment(snap)
                 ?: TicketComment(
@@ -1578,11 +1742,15 @@ class HelpDeskRepository(
             val scope = targetScope.trim().uppercase(Locale.US)
             val recipients = when (scope) {
                 "USER" -> all.filter { it.id == targetUserId }
-                "TECNICOS" -> all.filter {
+                "STAFF", "TECNICOS" -> all.filter {
                     it.status == AccountStatus.APROVADO &&
                         it.role in setOf(UserRole.TECNICO, UserRole.ADMINISTRADOR, UserRole.SUPERADMIN)
                 }
-                "USUARIOS" -> all.filter { it.status == AccountStatus.APROVADO && it.role == UserRole.USUARIO }
+                "ADMINS" -> all.filter {
+                    it.status == AccountStatus.APROVADO &&
+                        it.role in setOf(UserRole.ADMINISTRADOR, UserRole.SUPERADMIN)
+                }
+                "USERS", "USUARIOS" -> all.filter { it.status == AccountStatus.APROVADO && it.role == UserRole.USUARIO }
                 else -> all.filter { it.status == AccountStatus.APROVADO }
             }
             if (recipients.isEmpty()) return@withContext AppResult.Success(0)
@@ -2316,6 +2484,28 @@ class HelpDeskRepository(
                 )
             }
             batch.commit().await()
+
+            if (!isInternal && RbacPolicy.canAttendTickets(profile)) {
+                val roomOwnerUid = roomSnap.getString("ownerUid")
+                val roomTitle = roomSnap.getString("title")?.takeIf { it.isNotBlank() } ?: "Chat STI"
+                val assignedStaffId = roomSnap.getString("assignedStaffId")
+                val recipients = buildSet {
+                    if (!roomOwnerUid.isNullOrBlank() && roomOwnerUid != profile.id) add(roomOwnerUid)
+                    if (!assignedStaffId.isNullOrBlank() && assignedStaffId != profile.id) add(assignedStaffId)
+                }
+                recipients.forEach { recipientUid ->
+                    runCatching {
+                        createNotificationInternal(
+                            userId = recipientUid,
+                            userEmail = null,
+                            title = roomTitle,
+                            message = "${profile.displayName}: ${cleanContent.take(200)}",
+                            eventType = "CHAT_MESSAGE",
+                            referenceId = roomId
+                        )
+                    }
+                }
+            }
 
             val created = FirestoreMappers.snapshotToChatMessage(msgRef.get().await())
                 ?: ChatMessage(

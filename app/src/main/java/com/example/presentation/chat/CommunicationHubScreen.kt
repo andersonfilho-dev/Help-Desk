@@ -31,12 +31,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.designsystem.StatusPill
+import com.example.core.network.RealtimeStatus
 import com.example.domain.model.ChatRoom
 import com.example.presentation.HelpDeskUiState
 import com.example.presentation.notifications.NotificationsScreen
 import com.example.ui.theme.BrassGold
 import com.example.ui.theme.NavyHeroBottom
 import com.example.ui.theme.NavyHeroTop
+import com.example.ui.theme.StatusCritical
 import com.example.ui.theme.StatusResolved
 import com.example.ui.theme.StatusWaiting
 import com.example.ui.theme.TechnicalCyan
@@ -68,7 +70,9 @@ fun CommunicationHubScreen(
         targetScope: String,
         targetUserId: String?,
         onSuccess: () -> Unit
-    ) -> Unit
+    ) -> Unit,
+    onSendTestNotification: () -> Unit = {},
+    onNotificationPermissionChanged: () -> Unit = {}
 ) {
     val chatBadge = uiState.openSupportDeskChatsCount + uiState.unreadChatNotificationsCount
     val alertBadge = uiState.unreadNotificationsCount
@@ -124,9 +128,15 @@ fun CommunicationHubScreen(
                                 color = Color.White.copy(alpha = 0.78f)
                             )
                         }
+                        val (syncLabel, syncColor) = when {
+                            !uiState.isOnline -> "Offline" to StatusWaiting
+                            uiState.realtimeStatus == RealtimeStatus.CONNECTED -> "Ao vivo" to StatusResolved
+                            uiState.realtimeStatus == RealtimeStatus.ERROR -> "Reconectando" to StatusCritical
+                            else -> "Sincronizando" to TechnicalCyan
+                        }
                         StatusPill(
-                            text = if (uiState.isOnline) "Tempo real" else "Offline",
-                            color = if (uiState.isOnline) StatusResolved else StatusWaiting
+                            text = syncLabel,
+                            color = syncColor
                         )
                     }
                 }
@@ -216,7 +226,9 @@ fun CommunicationHubScreen(
                         onOpenChatRoom = onOpenChatRoom,
                         onOpenAdmin = onOpenAdmin,
                         onOpenUpdateMode = onOpenUpdateMode,
-                        onSendAdminNotification = onSendAdminNotification
+                        onSendAdminNotification = onSendAdminNotification,
+                        onSendTestNotification = onSendTestNotification,
+                        onNotificationPermissionChanged = onNotificationPermissionChanged
                     )
                 }
             }

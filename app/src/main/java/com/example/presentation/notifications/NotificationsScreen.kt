@@ -122,7 +122,9 @@ fun NotificationsScreen(
         targetScope: String,
         targetUserId: String?,
         onSuccess: () -> Unit
-    ) -> Unit
+    ) -> Unit,
+    onSendTestNotification: () -> Unit = {},
+    onNotificationPermissionChanged: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val profile = uiState.currentProfile
@@ -147,7 +149,9 @@ fun NotificationsScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasNotifPermission = granted
+        onNotificationPermissionChanged()
     }
+    val showNotifWarning = !hasNotifPermission || !uiState.notificationsEnabled || uiState.notificationChannelBlocked
 
     val filteredNotifications = remember(uiState.notifications, selectedFilter) {
         uiState.notifications.filter { notif ->
@@ -257,7 +261,7 @@ fun NotificationsScreen(
                     }
                 }
 
-                if (!hasNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (showNotifWarning) {
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)),
@@ -273,9 +277,17 @@ fun NotificationsScreen(
                             ) {
                                 Icon(Icons.Filled.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("Notificações desativadas no Android", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                     Text(
-                                        "O aplicativo continua funcionando normalmente, mas você não receberá alertas push em segundo plano. Ative a permissão ou ajuste os canais nas configurações do aparelho.",
+                                        text = if (uiState.notificationChannelBlocked && hasNotifPermission && uiState.notificationsEnabled) {
+                                            "Canal de alertas silenciado"
+                                        } else {
+                                            "Notificações desativadas no Android"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        "Para receber alertas de chamados e chats mesmo com o aplicativo fechado, ative a permissão e libere os canais em Configurações.",
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 }
@@ -284,13 +296,16 @@ fun NotificationsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Button(
-                                    onClick = { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("request_notification_permission_button")
-                                ) {
-                                    Text("Ativar")
+                                if (!hasNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    Button(
+                                        onClick = { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("request_notification_permission_button")
+                                    ) {
+                                        Text("Ativar")
+                                    }
                                 }
                                 OutlinedButton(
                                     onClick = {
@@ -307,12 +322,47 @@ fun NotificationsScreen(
                                     },
                                     modifier = Modifier
                                         .weight(1f)
+                                        .heightIn(min = 48.dp)
                                         .testTag("open_android_notification_settings_button")
                                 ) {
                                     Text("Configurações")
                                 }
                             }
                         }
+                    }
+                }
+
+                // Compact live alert test bar
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val statusColor = when {
+                        !showNotifWarning && uiState.isOnline -> StatusResolved
+                        !uiState.isOnline -> StatusWaiting
+                        else -> StatusCritical
+                    }
+                    StatusPill(
+                        text = when {
+                            !uiState.isOnline -> "Sem conexão"
+                            showNotifWarning -> "Alertas restritos"
+                            else -> "Alertas ativos • Tempo real"
+                        },
+                        color = statusColor
+                    )
+                    TextButton(
+                        onClick = onSendTestNotification,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("test_notification_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.NotificationsActive,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(" Testar alerta", style = MaterialTheme.typography.labelMedium)
                     }
                 }
 
